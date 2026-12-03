@@ -1,10 +1,71 @@
 from django.urls import path
 
-from . import views
+from . import views, views_hardening
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
     path("records/<slug:module>/new/", views.form_page, name="form_page"),
+    path("sap/", views_hardening.sap_queue, name="sap_queue"),
+    path(
+        "sap/<int:pk>/action/",
+        views_hardening.sap_posting_action,
+        name="sap_posting_action",
+    ),
+    path("exceptions/", views_hardening.exceptions, name="exceptions"),
+    path("audit/", views_hardening.audit_log, name="audit_log"),
+    path("account/health/", views_hardening.account_health, name="account_health"),
+    path("notifications/", views_hardening.notifications, name="notifications"),
+    path(
+        "notifications/<int:pk>/read/",
+        views_hardening.notification_read,
+        name="notification_read",
+    ),
+    path(
+        "client-decisions/",
+        views_hardening.client_decisions,
+        name="client_decisions",
+    ),
+    path(
+        "client-decisions/<int:pk>/confirm/",
+        views_hardening.client_decision_confirm,
+        name="client_decision_confirm",
+    ),
+    path(
+        "stock/adjustments/new/",
+        views_hardening.stock_adjustment_request,
+        name="stock_adjustment_request",
+    ),
+    path(
+        "stock/adjustments/<int:pk>/",
+        views_hardening.stock_adjustment_detail,
+        name="stock_adjustment_detail",
+    ),
+    path("stock/reconcile/", views_hardening.stock_reconcile, name="stock_reconcile"),
+    path(
+        "records/needs/<str:reference>/close/",
+        views_hardening.need_close,
+        name="need_close",
+    ),
+    path(
+        "records/needs/<str:reference>/cancel/",
+        views_hardening.need_cancel,
+        name="need_cancel",
+    ),
+    path(
+        "records/needs/<str:reference>/reopen/",
+        views_hardening.need_reopen,
+        name="need_reopen",
+    ),
+    path(
+        "records/requests/<str:reference>/revise/",
+        views_hardening.request_revise,
+        name="request_revise",
+    ),
+    path(
+        "records/requests/<str:reference>/cancel/",
+        views_hardening.request_cancel,
+        name="request_cancel",
+    ),
     path(
         "records/requests/<str:reference>/decide/",
         views.request_decide,
@@ -14,6 +75,26 @@ urlpatterns = [
         "records/requests/<str:reference>/corrected-copy/",
         views.pr_corrected_copy,
         name="pr_corrected_copy",
+    ),
+    path(
+        "records/orders/<str:reference>/revise/",
+        views_hardening.order_revise,
+        name="order_revise",
+    ),
+    path(
+        "records/orders/<str:reference>/cancel/",
+        views_hardening.order_cancel,
+        name="order_cancel",
+    ),
+    path(
+        "records/orders/<str:reference>/dispatch/",
+        views_hardening.order_dispatch,
+        name="order_dispatch",
+    ),
+    path(
+        "records/orders/<str:reference>/acknowledge/",
+        views_hardening.order_acknowledge,
+        name="order_acknowledge",
     ),
     path(
         "records/orders/<str:reference>/review/",
@@ -36,9 +117,59 @@ urlpatterns = [
         name="quotation_select",
     ),
     path(
+        "records/deliveries/<str:reference>/accept/",
+        views_hardening.delivery_accept,
+        name="delivery_accept",
+    ),
+    path(
+        "records/deliveries/<str:reference>/reject/",
+        views_hardening.delivery_reject,
+        name="delivery_reject",
+    ),
+    path(
+        "records/deliveries/<str:reference>/return/",
+        views_hardening.delivery_return,
+        name="delivery_return",
+    ),
+    path(
         "records/issues/<str:reference>/acknowledge/",
         views.issue_acknowledge,
         name="issue_acknowledge",
+    ),
+    path(
+        "records/issues/<str:reference>/resolve/",
+        views_hardening.issue_resolve,
+        name="issue_resolve",
+    ),
+    path(
+        "records/issues/<str:reference>/cancel/",
+        views_hardening.issue_cancel,
+        name="issue_cancel",
+    ),
+    path(
+        "records/invoices/<str:reference>/reopen/",
+        views_hardening.invoice_reopen,
+        name="invoice_reopen",
+    ),
+    path(
+        "records/invoices/<str:reference>/cancel/",
+        views_hardening.invoice_cancel,
+        name="invoice_cancel",
+    ),
+    path(
+        "records/invoices/<str:reference>/payment/approve/",
+        views_hardening.invoice_payment_approve,
+        name="invoice_payment_approve",
+    ),
+    path(
+        "records/invoices/<str:reference>/payment/record/",
+        views_hardening.invoice_payment_record,
+        name="invoice_payment_record",
+    ),
+    path(
+        "records/invoices/<str:reference>/credit-note/",
+        views_hardening.invoice_credit_note,
+        name="invoice_credit_note",
     ),
     path(
         "records/invoices/<str:reference>/handoff/",
@@ -49,6 +180,31 @@ urlpatterns = [
         "records/invoices/<str:reference>/review/",
         views.invoice_review,
         name="invoice_review",
+    ),
+    path(
+        "records/<slug:module>/<str:reference>/attachments/",
+        views_hardening.attachment_add,
+        name="attachment_add",
+    ),
+    path(
+        "attachments/<int:pk>/download/",
+        views_hardening.attachment_download,
+        name="attachment_download",
+    ),
+    path(
+        "records/<slug:module>/<str:reference>/ai/request/",
+        views_hardening.ai_review_request,
+        name="ai_review_request",
+    ),
+    path(
+        "ai/<int:pk>/decide/",
+        views_hardening.ai_review_decide,
+        name="ai_review_decide",
+    ),
+    path(
+        "records/<slug:module>/<str:reference>/compliance/",
+        views_hardening.compliance_run,
+        name="compliance_run",
     ),
     path(
         "records/<slug:module>/<str:reference>/",

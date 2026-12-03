@@ -39,6 +39,7 @@ class ReferenceFormatTests(TestCase):
         site = make_user("ref_site", "procurement-site-lead", department)
         strategic = make_user("ref_strategic", "procurement-strategic-lead", department)
         sic = make_user("ref_sic", "sic-stockroom-gr-creator", department)
+        stockroom = make_user("ref_stockroom", "stockroom-lead", department)
         dct = make_user("ref_dct", "dct", department)
         accounting = make_user("ref_accounting", "accounting-finance", department)
 
@@ -84,10 +85,11 @@ class ReferenceFormatTests(TestCase):
         delivery = services.record_delivery(
             sic,
             purchase_order=purchase_order,
-            quantity_received="1",
+            quantity_received="2",
             delivery_date="2026-11-27",
             gr_reference="GR-TEXT",
         )
+        services.accept_delivery(stockroom, delivery=delivery, gr_reference="GR-TEXT")
         issue = services.record_issue(
             sic,
             material=material,

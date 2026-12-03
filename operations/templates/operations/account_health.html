@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Account health | Sample Project{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="{% static 'css/operational.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page-head"><div><h1>Account health</h1><p>Your roles, effective capabilities and access scope.</p></div></div>
+<section class="panel">
+  <div class="panel-head"><h2>Roles</h2></div>
+  <div class="panel-body">
+    {% if roles %}
+      <ul class="mini">
+        {% for role in roles %}<li><b>{{ role.label }}</b><br><span class="hint">{{ role.purpose }}</span></li>{% endfor %}
+      </ul>
+    {% else %}
+      <p>No operational role is assigned. Contact the System Administrator.</p>
+    {% endif %}
+  </div>
+</section>
+<section class="panel mt">
+  <div class="panel-head"><h2>Effective capabilities</h2></div>
+  <div class="panel-body">
+    <p class="mono">{{ capabilities|join:", "|default:"None" }}</p>
+    {% if profile %}<p class="hint">Department: {{ profile.department|default:"—" }}</p>{% endif %}
+  </div>
+</section>
+{% endblock %}

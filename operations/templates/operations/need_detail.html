@@ -19,7 +19,17 @@
   </div>
 </div>
 
+{% if open_client_decisions %}
+<div class="alert" role="status">
+  <b>Client decisions still open.</b>
+  Some routes or controls remain subject to confirmation:
+  {% for decision in open_client_decisions %}{{ decision.label }}{% if not forloop.last %}, {% endif %}{% endfor %}.
+  {% if can_manage_decisions %}<a href="{% url 'client_decisions' %}">Review decisions</a>.{% endif %}
+</div>
+{% endif %}
+
 <section class="panel">
+
   <div class="panel-head"><h2>Fields</h2></div>
   <div class="panel-body">
     {% if fields %}
@@ -99,7 +109,92 @@
   </div>
 </section>
 
+<section class="panel mt">
+  <div class="panel-head"><h2>Advisory and integration state</h2></div>
+  <div class="panel-body">
+    <div class="row">
+      {% if ai_enabled and can_request_ai %}
+      <form method="post" action="{% url 'ai_review_request' module.key reference %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><button class="btn btn-ghost" type="submit">Request AI review</button></form>
+      {% endif %}
+      {% if rules_enabled and can_run_compliance %}
+      <form method="post" action="{% url 'compliance_run' module.key reference %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><button class="btn btn-ghost" type="submit">Run preflight checks</button></form>
+      {% endif %}
+    </div>
+    <p class="hint">AI is advisory only: it cannot choose a route, submit, approve, or pay. Preflight rules are deterministic and may block.</p>
+    {% if ai_reviews %}
+      <h3>AI advisory</h3>
+      {% for review in ai_reviews %}
+        <div class="alert" role="status">
+          <b>Advisory — no decision recorded.</b>
+          {{ review.get_status_display }} · {{ review.recommendation|default:"—" }}
+          {% if review.confidence %} · confidence {{ review.confidence }}{% endif %}
+          <p>{{ review.summary }}</p>
+          {% if review.status == "completed" %}
+            <form method="post" action="{% url 'ai_review_decide' review.pk %}" class="row">
+              {% csrf_token %}
+        <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+              <select name="decision" class="input">
+                <option value="agree">Agree</option>
+                <option value="override">Override</option>
+                <option value="dismiss">Dismiss</option>
+              </select>
+              <input class="input" name="reason" placeholder="Reason (override/dismiss)">
+              <button class="btn btn-ghost" type="submit">Record</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% endif %}
+    {% if compliance_checks %}
+      <h3>Preflight checks</h3>
+      <ul class="mini">
+        {% for check in compliance_checks %}
+          <li><b>{{ check.rule_key }}</b> · {{ check.get_result_display }}<br><span class="hint">{{ check.message }}</span></li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if sap_postings %}
+      <h3>SAP postings</h3>
+      <ul class="mini">
+        {% for posting in sap_postings %}
+          <li><b>{{ posting.get_kind_display }}</b> · {{ posting.get_status_display }} · {{ posting.sap_document_number|default:"no SAP number" }}</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+</section>
+
+{% if attachments %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Evidence attachments</h2></div>
+  <div class="panel-body">
+    <ul class="mini">
+      {% for attachment in attachments %}
+        <li>
+          <a href="{% url 'attachment_download' attachment.pk %}">{{ attachment.original_name }}</a>
+          <span class="hint">{{ attachment.uploaded_at|date:"Y-m-d H:i" }} · {{ attachment.description|default:"No description" }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+
+{% if hardening_actions %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Lifecycle controls</h2></div>
+  <div class="panel-body">
+    <div class="row">
+      {% for action in hardening_actions %}
+        <a class="btn btn-ghost" href="{{ action.url }}">{{ action.label }}</a>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
 {% if ledger %}
+
 <section class="panel mt">
   <div class="panel-head"><h2>Stock movements</h2></div>
   <div class="panel-body">

@@ -34,6 +34,28 @@
       {% endfor %}
       {% endif %}
 
+      <div class="nav-label">Controls</div>
+      {% if can_view_exceptions %}
+      <a class="nav-item{% if current_url == 'exceptions' %} on{% endif %}"
+         href="{% url 'exceptions' %}">Exception centre</a>
+      {% endif %}
+      {% if can_view_sap %}
+      <a class="nav-item{% if current_url == 'sap_queue' %} on{% endif %}"
+         href="{% url 'sap_queue' %}">SAP queue</a>
+      {% endif %}
+      {% if can_manage_decisions %}
+      <a class="nav-item{% if current_url == 'client_decisions' %} on{% endif %}"
+         href="{% url 'client_decisions' %}">Client decisions</a>
+      {% endif %}
+      {% if can_view_audit %}
+      <a class="nav-item{% if current_url == 'audit_log' %} on{% endif %}"
+         href="{% url 'audit_log' %}">Audit trail</a>
+      {% endif %}
+      <a class="nav-item{% if current_url == 'account_health' %} on{% endif %}"
+         href="{% url 'account_health' %}">Account health</a>
+      <a class="nav-item{% if current_url == 'notifications' %} on{% endif %}"
+         href="{% url 'notifications' %}">Notifications</a>
+
       <div class="nav-label">Account</div>
       <a class="nav-item{% if current_url == 'profile' %} on{% endif %}"
          href="{% url 'profile' %}"{% if current_url == 'profile' %} aria-current="page"{% endif %}>Profile</a>

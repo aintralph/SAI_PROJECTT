@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Stock reconciliation | Sample Project{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="{% static 'css/operational.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page-head"><div><h1>Stock reconciliation</h1><p>Ledger total, on-hand balance and batch total are compared without silently editing stock.</p></div></div>
+<section class="panel">
+  <div class="panel-head"><h2>Materials</h2></div>
+  <div class="panel-body">
+    <table>
+      <thead><tr><th>Material</th><th class="r">On hand</th><th class="r">Ledger</th><th class="r">Batch total</th><th class="r">Drift</th></tr></thead>
+      <tbody>
+        {% for report in reports %}
+          <tr>
+            <td class="mono">{{ report.material.code }}</td>
+            <td class="r">{{ report.stock_on_hand }}</td>
+            <td class="r">{{ report.ledger_total }}</td>
+            <td class="r">{{ report.batch_total }}</td>
+            <td class="r">{{ report.drift }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

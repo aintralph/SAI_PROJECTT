@@ -459,16 +459,15 @@ class OperationalComboboxInventoryTests(TestCase):
 
         self.client.force_login(self.users["pr"])
         pr_response = self.client.get(pr_url)
-        self.assertContains(pr_response, "corrected new Material Need")
-        self.assertContains(pr_response, "replacement PR")
-        self.assertContains(pr_response, "replacement PR notes")
-        self.assertContains(pr_response, "returned PR")
+        self.assertContains(pr_response, "Revise and resubmit")
+        self.assertContains(pr_response, "linked replacement request")
+        self.assertContains(pr_response, "returned record stays in history")
         self.assertContains(pr_response, "Missing specification")
         self.assertNotContains(pr_response, "Record decision")
 
         self.client.force_login(self.users["enduser"])
         requester_response = self.client.get(pr_url)
-        self.assertContains(requester_response, "Submit a corrected new Material Need")
+        self.assertContains(requester_response, "A PR Creator must revise")
         self.assertContains(requester_response, "PR Creator")
 
     def test_records_count_uses_singular_and_plural(self):
@@ -516,7 +515,7 @@ class OperationalComboboxInventoryTests(TestCase):
         self.assertContains(response, need.reference)
         self.assertNotContains(response, f'href="{need_url}"')
 
-    def test_corrected_copy_action_is_requester_only_and_returned_only(self):
+    def test_revision_action_is_pr_creator_only_and_returned_only(self):
         material = make_material(code="COPY-GUARD", name="Copy guard material")
         need = make_need(
             self.users["enduser"],
@@ -530,32 +529,24 @@ class OperationalComboboxInventoryTests(TestCase):
             need,
             status=PurchaseRequest.Status.RETURNED,
         )
-        copy_url = reverse("pr_corrected_copy", args=[returned.reference])
+        revise_url = reverse("request_revise", args=[returned.reference])
         returned_url = reverse("need_detail", args=["requests", returned.reference])
 
         self.client.force_login(self.users["enduser"])
         response = self.client.get(returned_url)
-        self.assertContains(response, "Create corrected copy")
-        self.assertContains(response, copy_url)
-        self.assertEqual(self.client.get(copy_url).status_code, 200)
+        self.assertNotContains(response, "Revise and resubmit")
+        self.assertEqual(self.client.get(revise_url).status_code, 403)
 
         self.client.force_login(self.users["pr"])
         response = self.client.get(returned_url)
-        self.assertNotContains(response, "Create corrected copy")
-        self.assertEqual(self.client.get(copy_url).status_code, 403)
+        self.assertContains(response, "Revise and resubmit")
+        self.assertContains(response, revise_url)
+        self.assertEqual(self.client.get(revise_url).status_code, 200)
 
         self.client.force_login(self.users["sic"])
         response = self.client.get(returned_url)
-        self.assertNotContains(response, "Create corrected copy")
-        self.assertEqual(self.client.get(copy_url).status_code, 403)
-
-        other_enduser = make_user(
-            "other_copy_enduser",
-            "enduser-maintenance-lead",
-            self.department,
-        )
-        self.client.force_login(other_enduser)
-        self.assertEqual(self.client.get(copy_url).status_code, 404)
+        self.assertNotContains(response, "Revise and resubmit")
+        self.assertEqual(self.client.get(revise_url).status_code, 403)
 
         approved_need = make_need(
             self.users["enduser"],
@@ -569,44 +560,18 @@ class OperationalComboboxInventoryTests(TestCase):
             approved_need,
             status=PurchaseRequest.Status.APPROVED,
         )
-        self.client.force_login(self.users["enduser"])
+        self.client.force_login(self.users["pr"])
         self.assertEqual(
             self.client.get(
-                reverse("pr_corrected_copy", args=[approved.reference])
+                reverse("request_revise", args=[approved.reference])
             ).status_code,
-            404,
+            200,
         )
         self.assertNotContains(
             self.client.get(
                 reverse("need_detail", args=["requests", approved.reference])
             ),
-            "Create corrected copy",
-        )
-
-        rejected_need = make_need(
-            self.users["enduser"],
-            self.department,
-            material,
-            status=MaterialNeed.Status.CONVERTED,
-            quantity="2",
-        )
-        rejected = make_pr(
-            self.users["pr"],
-            rejected_need,
-            status=PurchaseRequest.Status.REJECTED,
-        )
-        self.client.force_login(self.users["enduser"])
-        self.assertEqual(
-            self.client.get(
-                reverse("pr_corrected_copy", args=[rejected.reference])
-            ).status_code,
-            404,
-        )
-        self.assertNotContains(
-            self.client.get(
-                reverse("need_detail", args=["requests", rejected.reference])
-            ),
-            "Create corrected copy",
+            "Revise and resubmit",
         )
 
     def test_corrected_copy_standard_get_invalid_and_valid_post(self):

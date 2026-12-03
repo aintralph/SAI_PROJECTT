@@ -51,7 +51,15 @@ class RoleDefinitionsTests(TestCase):
         self.assertIsNone(role_by_slug("unknown-role"))
         self.assertEqual(
             capabilities_for("system-administrator"),
-            ("manage_users", "view_audit"),
+            (
+                "manage_users",
+                "view_audit",
+                "manage_sap",
+                "view_sap_queue",
+                "export_records",
+                "view_exceptions",
+                "manage_client_decisions",
+            ),
         )
         self.assertEqual(capabilities_for("unknown-role"), ())
 
@@ -60,13 +68,13 @@ class SyncRolesCommandTests(TestCase):
     def test_sync_roles_is_idempotent(self):
         first_output = StringIO()
         call_command("sync_roles", stdout=first_output)
-        self.assertEqual(Group.objects.count(), 10)
-        self.assertIn("created=10, existing=0", first_output.getvalue())
+        self.assertEqual(Group.objects.count(), 11)
+        self.assertIn("created=11, existing=0", first_output.getvalue())
 
         second_output = StringIO()
         call_command("sync_roles", stdout=second_output)
-        self.assertEqual(Group.objects.count(), 10)
-        self.assertIn("created=0, existing=10", second_output.getvalue())
+        self.assertEqual(Group.objects.count(), 11)
+        self.assertIn("created=0, existing=11", second_output.getvalue())
 
     def test_existing_group_member_is_preserved(self):
         user_model = get_user_model()
@@ -79,13 +87,13 @@ class SyncRolesCommandTests(TestCase):
 
         self.assertTrue(Group.objects.filter(pk=group.pk, name=role_slug).exists())
         self.assertTrue(member.groups.filter(pk=group.pk).exists())
-        self.assertEqual(Group.objects.count(), 10)
+        self.assertEqual(Group.objects.count(), 11)
 
     def test_sync_roles_dry_run_does_not_create_groups(self):
         output = StringIO()
         call_command("sync_roles", dry_run=True, stdout=output)
         self.assertEqual(Group.objects.count(), 0)
-        self.assertIn("would_create=10", output.getvalue())
+        self.assertIn("would_create=11", output.getvalue())
 
     def test_validation_error_creates_no_groups(self):
         output = StringIO()
@@ -113,7 +121,7 @@ class SyncRoleUsersCommandTests(TestCase):
         )
 
         self.assertEqual(get_user_model()._default_manager.count(), 0)
-        self.assertIn("would_create=10", output.getvalue())
+        self.assertIn("would_create=11", output.getvalue())
 
     def test_missing_password_reports_usage_and_creates_no_users(self):
         output = StringIO()
