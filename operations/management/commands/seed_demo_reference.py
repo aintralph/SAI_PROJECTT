@@ -36,6 +36,7 @@ WORKFLOW_ROLES = {
     "site_lead": "procurement-site-lead",
     "strategic_lead": "procurement-strategic-lead",
     "sic": "sic-stockroom-gr-creator",
+    "stockroom_lead": "stockroom-lead",
     "dct": "dct",
     "accounting": "accounting-finance",
 }
@@ -360,7 +361,7 @@ class Command(BaseCommand):
             actors[role] = user
 
         self.stdout.write(
-            "Actors validated for all nine workflow roles; no users or groups were changed."
+            "Actors validated for all ten workflow roles; no users or groups were changed."
         )
         return actors
 
@@ -504,7 +505,7 @@ class Command(BaseCommand):
                     actors["specialist"],
                     purchase_request=purchase_request,
                     supplier=suppliers[supplier_code],
-                    unit_price=amount,
+                    unit_price=amount / need.quantity,
                     total_amount=amount,
                     notes=WORKFLOW_MARKER,
                 )
@@ -578,6 +579,14 @@ class Command(BaseCommand):
                 created["deliveries"] += 1
                 purchase_order.refresh_from_db()
 
+            if delivery.status == Delivery.Status.PENDING_INSPECTION:
+                services.accept_delivery(
+                    actors["stockroom_lead"],
+                    delivery=delivery,
+                    gr_reference=delivery.sap_gr_number,
+                )
+                delivery.refresh_from_db()
+
             issue = IssueSlip.objects.filter(material_need=need).first()
             if issue is None:
                 services.record_issue(
@@ -596,7 +605,8 @@ class Command(BaseCommand):
                     purchase_order=purchase_order,
                     delivery=delivery,
                     invoice_number=invoice_number,
-                    amount=quotation.total_amount,
+                    amount=quotation.unit_price * delivery.quantity_accepted,
+                    quantity_invoiced=delivery.quantity_accepted,
                     remarks=WORKFLOW_MARKER,
                 )
                 created["invoices"] += 1

@@ -3,14 +3,20 @@ from decimal import Decimal
 from django import forms
 
 from .models import (
+    Attachment,
+    ClientDecision,
+    CreditNote,
     Delivery,
     Invoice,
     IssueSlip,
     Material,
+    MaterialBatch,
     MaterialNeed,
+
     PurchaseOrder,
     PurchaseRequest,
     Quotation,
+    StockAdjustment,
 )
 from .units import (
     UNIT_DECIMAL_PLACES,
@@ -391,10 +397,21 @@ class PurchaseOrderForm(forms.ModelForm):
         max_digits=12,
         decimal_places=2,
     )
+    amount_override_reason = forms.CharField(
+        label="Reason for overriding the quotation total",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
 
     class Meta:
         model = PurchaseOrder
-        fields = ["purchase_request", "quotation", "sap_po_number", "total_amount"]
+        fields = [
+            "purchase_request",
+            "quotation",
+            "sap_po_number",
+            "total_amount",
+            "amount_override_reason",
+        ]
         labels = {
             "sap_po_number": "PO reference (typed manually, optional)",
         }
@@ -494,10 +511,10 @@ class DeliveryForm(forms.ModelForm):
         empty_label="-- choose an approved order --",
     )
     sap_gr_number = forms.CharField(
-        label="GR reference (manually entered)",
+        label="GR reference (optional, may be deferred)",
         max_length=50,
-        required=True,
-        help_text="Type the goods-receipt reference. This does not post to SAP.",
+        required=False,
+        help_text="Leave blank if the GR reference will be entered later. Stock posts only after acceptance.",
     )
 
     class Meta:
@@ -555,10 +572,25 @@ class InvoiceForm(forms.ModelForm):
 
     class Meta:
         model = Invoice
-        fields = ["purchase_order", "delivery", "invoice_number", "amount", "remarks"]
+        fields = [
+            "purchase_order",
+            "delivery",
+            "invoice_number",
+            "invoice_date",
+            "amount",
+            "currency",
+            "quantity_invoiced",
+            "remarks",
+        ]
+        widgets = {
+            "invoice_date": forms.DateInput(attrs={"type": "date"}),
+        }
         labels = {
             "invoice_number": "Supplier invoice number",
+            "invoice_date": "Invoice date",
             "amount": "Invoice amount",
+            "currency": "Currency",
+            "quantity_invoiced": "Quantity invoiced",
             "remarks": "Remarks",
         }
 
@@ -578,6 +610,10 @@ class InvoiceForm(forms.ModelForm):
         ).order_by("-created_at")
         self.fields["delivery"].label_from_instance = _delivery_label
         self.fields["remarks"].required = False
+        self.fields["invoice_date"].required = False
+        self.fields["quantity_invoiced"].required = False
+        self.fields["currency"].required = False
+        self.fields["currency"].initial = "USD"
 
     def clean_amount(self):
         amount = self.cleaned_data["amount"]
@@ -611,10 +647,20 @@ class AccountingReviewForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3}),
         required=False,
     )
+    override_match = forms.BooleanField(
+        label="Override a failed three-way match (requires a reason)",
+        required=False,
+    )
+    override_reason = forms.CharField(
+        label="Override reason",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         _style(self.fields["remarks"])
+        _style(self.fields["override_reason"])
 
     def clean(self):
         cleaned = super().clean()
@@ -625,6 +671,12 @@ class AccountingReviewForm(forms.Form):
             Invoice.Status.RETURNED,
         ) and not cleaned.get("remarks", "").strip():
             raise forms.ValidationError("Remarks are required for this outcome.")
+        if cleaned.get("override_match") and not cleaned.get(
+            "override_reason", ""
+        ).strip():
+            raise forms.ValidationError(
+                "An override reason is required when overriding the match."
+            )
         return cleaned
 
 
@@ -756,3 +808,419 @@ class DemonstrationForm(forms.Form):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             field.widget.attrs["class"] = "input"
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle / exception-path forms
+# ---------------------------------------------------------------------------
+class ReasonForm(forms.Form):
+    reason = forms.CharField(
+        label="Reason",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["reason"])
+
+
+class OptionalReasonForm(forms.Form):
+    reason = forms.CharField(
+        label="Reason (optional)",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["reason"])
+
+
+class RequestRevisionForm(forms.Form):
+    reason = forms.CharField(
+        label="Why is this revision needed?",
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+    notes = forms.CharField(
+        label="Notes for ODM",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class OrderRevisionForm(forms.Form):
+    reason = forms.CharField(
+        label="Why is this order being revised?",
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+    total_amount = forms.DecimalField(
+        label="Revised total amount",
+        min_value=Decimal("0"),
+        max_digits=12,
+        decimal_places=2,
+    )
+    notes = forms.CharField(
+        label="Notes",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class DeliveryAcceptanceForm(forms.Form):
+    quantity_accepted = forms.DecimalField(
+        label="Quantity accepted",
+        max_digits=12,
+        decimal_places=2,
+    )
+    quantity_rejected = forms.DecimalField(
+        label="Quantity rejected",
+        max_digits=12,
+        decimal_places=2,
+        initial=Decimal("0"),
+    )
+    gr_reference = forms.CharField(
+        label="GR reference (optional)",
+        max_length=50,
+        required=False,
+    )
+    batch_number = forms.CharField(
+        label="Batch / lot number (required for batch-tracked material)",
+        max_length=60,
+        required=False,
+    )
+    expiry_date = forms.DateField(
+        label="Expiry date",
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    notes = forms.CharField(
+        label="Inspection notes",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class DeliveryRejectionForm(forms.Form):
+    reason = forms.CharField(
+        label="Why is the delivery rejected?",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["reason"])
+
+
+class DeliveryReturnForm(forms.Form):
+    quantity = forms.DecimalField(
+        label="Quantity to return",
+        max_digits=12,
+        decimal_places=2,
+    )
+    reason = forms.CharField(
+        label="Return reason",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class IssueResolutionForm(forms.Form):
+    resolution = forms.ChoiceField(
+        label="Resolution",
+        choices=[
+            ("restocked", "Return to stock"),
+            ("replaced", "Replace the issued material"),
+            ("written_off", "Write off"),
+            ("accepted", "Accepted as-is"),
+        ],
+        widget=forms.RadioSelect,
+    )
+    notes = forms.CharField(
+        label="Resolution notes",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["notes"])
+
+
+class PaymentApprovalForm(forms.Form):
+    notes = forms.CharField(
+        label="Payment approval notes",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["notes"])
+
+
+class PaymentRecordForm(forms.Form):
+    amount = forms.DecimalField(
+        label="Amount paid",
+        max_digits=12,
+        decimal_places=2,
+    )
+    reference = forms.CharField(label="Payment reference", max_length=80)
+    method = forms.CharField(label="Payment method", max_length=30, required=False)
+    paid_at = forms.DateTimeField(
+        label="Paid at",
+        required=False,
+        widget=forms.DateTimeInput(attrs={"type": "datetime-local"}),
+    )
+    notes = forms.CharField(
+        label="Notes",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class PaymentReversalForm(forms.Form):
+    reason = forms.CharField(
+        label="Reversal reason",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["reason"])
+
+
+class CreditNoteForm(forms.Form):
+    reference = forms.CharField(label="Credit note reference", max_length=80)
+    amount = forms.DecimalField(
+        label="Credit amount",
+        max_digits=12,
+        decimal_places=2,
+    )
+    reason = forms.CharField(
+        label="Credit note reason",
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class StockAdjustmentRequestForm(forms.Form):
+    material = forms.ModelChoiceField(
+        queryset=Material.objects.none(),
+        label="Material",
+    )
+    delta = forms.DecimalField(
+        label="Quantity change (+ receipt / - issue)",
+        max_digits=12,
+        decimal_places=2,
+    )
+    batch = forms.ModelChoiceField(
+        label="Batch (required for batch-tracked material)",
+        queryset=MaterialBatch.objects.none(),
+        required=False,
+    )
+    reason_code = forms.CharField(
+
+        label="Reason code",
+        max_length=40,
+        help_text="For example: count_variance, damage, expiry, correction.",
+    )
+    note = forms.CharField(
+        label="Additional note",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+        self.fields["material"].queryset = Material.objects.order_by("name")
+        self.fields["material"].label_from_instance = _material_label
+        self.fields["batch"].queryset = MaterialBatch.objects.select_related(
+            "material"
+        ).order_by("material__code", "expiry_date", "batch_number")
+
+    def clean(self):
+        cleaned = super().clean()
+        material = cleaned.get("material")
+        batch = cleaned.get("batch")
+        if material and material.tracks_batch and batch is None:
+            self.add_error("batch", "Select the batch for this tracked material.")
+        if material and batch and batch.material_id != material.id:
+            self.add_error("batch", "The batch does not belong to this material.")
+        return cleaned
+
+    def clean_delta(self):
+        delta = self.cleaned_data["delta"]
+        if delta == 0:
+            raise forms.ValidationError("The quantity change cannot be zero.")
+        return delta
+
+
+class StockAdjustmentDecisionForm(forms.Form):
+
+    decision = forms.ChoiceField(
+        choices=[
+            (StockAdjustment.Status.APPROVED, "Approve"),
+            (StockAdjustment.Status.REJECTED, "Reject"),
+        ],
+        widget=forms.RadioSelect,
+    )
+    notes = forms.CharField(
+        label="Decision notes",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["notes"])
+
+
+class SapReconcileForm(forms.Form):
+    document_number = forms.CharField(
+        label="SAP document number",
+        max_length=60,
+    )
+    notes = forms.CharField(
+        label="Reconciliation notes",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class ClientDecisionForm(forms.Form):
+    status = forms.ChoiceField(
+        label="Decision",
+        choices=[
+            (ClientDecision.Status.CONFIRMED, "Confirm"),
+            (ClientDecision.Status.REJECTED, "Reject"),
+            (ClientDecision.Status.DEFERRED, "Defer"),
+        ],
+        widget=forms.RadioSelect,
+    )
+    decision = forms.CharField(
+        label="Decision / policy text",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    evidence = forms.CharField(
+        label="Evidence / reference",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class AttachmentForm(forms.ModelForm):
+    class Meta:
+        model = Attachment
+        fields = ["file", "description"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+        self.fields["description"].required = False
+
+    def clean_file(self):
+        upload = self.cleaned_data["file"]
+        if upload.size > 10 * 1024 * 1024:
+            raise forms.ValidationError("Attachments are limited to 10 MB.")
+        allowed = {
+            "application/pdf",
+            "image/png",
+            "image/jpeg",
+            "text/plain",
+        }
+        if getattr(upload, "content_type", "") not in allowed:
+            raise forms.ValidationError(
+                "Upload a PDF, PNG, JPEG, or plain-text file."
+            )
+        return upload
+
+
+
+class AIDecisionForm(forms.Form):
+    decision = forms.ChoiceField(
+        label="What did you do with the AI review?",
+        choices=[
+            ("agree", "Agree with the recommendation"),
+            ("override", "Override the recommendation"),
+            ("dismiss", "Dismiss the review"),
+        ],
+        widget=forms.RadioSelect,
+    )
+    reason = forms.CharField(
+        label="Reason (required for override or dismissal)",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["reason"])
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("decision") in {"override", "dismiss"} and not cleaned.get(
+            "reason", ""
+        ).strip():
+            raise forms.ValidationError("A reason is required for this decision.")
+        return cleaned
+
+
+class ComplianceOverrideForm(forms.Form):
+    reason = forms.CharField(
+        label="Why is the warning being overridden?",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style(self.fields["reason"])
+
+
+class PODispatchForm(forms.Form):
+    method = forms.ChoiceField(
+        label="Dispatch method",
+        choices=[
+            ("email", "Email"),
+            ("portal", "Supplier portal"),
+            ("manual", "Manual / hand delivery"),
+        ],
+    )
+    reference = forms.CharField(
+        label="Dispatch reference",
+        max_length=80,
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)

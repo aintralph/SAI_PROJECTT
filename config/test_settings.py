@@ -10,3 +10,9 @@ DATABASES = {
 PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.MD5PasswordHasher",
 ]
+
+OPERATIONS = {
+    **OPERATIONS,  # noqa: F405
+    "SAP_OUTBOX_ENABLED": False,
+    "AI_REVIEW_ENABLED": False,
+}

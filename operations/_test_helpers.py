@@ -100,6 +100,8 @@ def make_pr(
     return PurchaseRequest.objects.create(
         reference=unique_ref("PR"),
         material_need=need,
+        quantity_requested=need.quantity,
+        unit=need.unit or need.material.unit,
         sap_pr_number=sap_pr_number,
         status=status,
         created_by=actor,
@@ -114,12 +116,14 @@ def make_quotation(
     total="100",
     selected=False,
 ):
+    quantity = purchase_request.material_need.quantity or Decimal("1")
+    total = Decimal(total)
     return Quotation.objects.create(
         reference=unique_ref("QT"),
         purchase_request=purchase_request,
         supplier=supplier,
-        unit_price=Decimal(total),
-        total_amount=Decimal(total),
+        unit_price=total / quantity,
+        total_amount=total,
         is_selected=selected,
         selected_by=actor if selected else None,
         created_by=actor,
@@ -140,6 +144,10 @@ def make_po(
         quotation=quotation,
         supplier=quotation.supplier,
         sap_po_number=sap_po_number,
+        quantity_ordered=purchase_request.quantity_requested
+        or purchase_request.material_need.quantity,
+        unit_price=quotation.unit_price,
+        currency=quotation.currency,
         total_amount=quotation.total_amount,
         status=status,
         created_by=actor,
@@ -150,10 +158,13 @@ def make_delivery(actor, purchase_order, *, quantity="1", gr="GR-1"):
     return Delivery.objects.create(
         reference=unique_ref("DR"),
         purchase_order=purchase_order,
+        status=Delivery.Status.ACCEPTED,
         quantity_received=Decimal(quantity),
+        quantity_accepted=Decimal(quantity),
         delivery_date="2026-11-27",
         sap_gr_number=gr,
         received_by=actor,
+        inspected_by=actor,
     )
 
 
@@ -173,7 +184,8 @@ def make_invoice(actor, purchase_order, *, status=Invoice.Status.LOGGED, amount=
     return Invoice.objects.create(
         reference=unique_ref("INV"),
         purchase_order=purchase_order,
-        invoice_number="INV-001",
+        supplier=purchase_order.supplier,
+        invoice_number=unique_ref("SUP"),
         amount=Decimal(amount),
         status=status,
         logged_by=actor,

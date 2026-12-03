@@ -49,10 +49,12 @@ _BROAD_READ_ROLES = {
     },
     "deliveries": {
         "sic-stockroom-gr-creator",
+        "stockroom-lead",
         "dct",
     },
     "issues": {
         "sic-stockroom-gr-creator",
+        "stockroom-lead",
     },
 }
 
