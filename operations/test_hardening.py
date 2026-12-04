@@ -372,3 +372,50 @@ class HardeningPageTests(TestCase):
         ]:
             response = self.client.get(reverse(name))
             self.assertEqual(response.status_code, 200, name)
+
+
+class PublicSchemaSecurityTests(TestCase):
+    def test_hardening_is_noop_on_non_postgresql(self):
+        from unittest.mock import patch
+
+        from operations.db_security import harden_public_schema
+
+        with patch("operations.db_security.connection.cursor") as cursor:
+            harden_public_schema()
+
+        cursor.assert_not_called()
+
+    def test_hardening_enables_rls_and_revokes_api_roles(self):
+        from unittest.mock import patch
+
+        from operations.db_security import harden_public_schema
+
+        with patch("operations.db_security.connection") as connection:
+            connection.vendor = "postgresql"
+            connection.ops.quote_name.side_effect = lambda name: '"%s"' % name
+            cursor = connection.cursor.return_value.__enter__.return_value
+            cursor.fetchall.side_effect = [
+                [("operations_material",)],
+                [("anon",), ("authenticated",)],
+            ]
+
+            harden_public_schema()
+
+        statements = [
+            str(call.args[0]) for call in cursor.execute.call_args_list
+        ]
+        self.assertTrue(
+            any("enable row level security" in statement for statement in statements)
+        )
+        self.assertTrue(
+            any(
+                "revoke all privileges on all tables" in statement
+                for statement in statements
+            )
+        )
+        self.assertTrue(
+            any(
+                "revoke all privileges on all sequences" in statement
+                for statement in statements
+            )
+        )
