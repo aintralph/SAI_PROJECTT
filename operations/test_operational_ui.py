@@ -485,6 +485,18 @@ class OperationalComboboxInventoryTests(TestCase):
         response = self.client.get(reverse("records", args=["stock"]))
         self.assertContains(response, "2 records")
 
+    def test_records_search_filters_rows_and_does_not_error(self):
+        make_material(code="SEARCH-1", name="Searchable widget")
+        make_material(code="SEARCH-2", name="Other gadget")
+        self.client.force_login(self.users["enduser"])
+
+        response = self.client.get(
+            reverse("records", args=["stock"]), {"q": "widget"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "SEARCH-1")
+        self.assertNotContains(response, "SEARCH-2")
+
 
     def test_my_requests_linked_need_uses_material_need_route(self):
         material = make_material(code="LIST-LINK", name="List linked material")

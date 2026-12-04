@@ -777,7 +777,11 @@ def records(request, module):
             row
             for row in all_rows
             if query
-            in " ".join(str(value) for value in row.values()).lower()
+            in " ".join(
+                str(cell.get("value", ""))
+                for cell in row
+                if isinstance(cell, dict)
+            ).lower()
         ]
     page_obj = Paginator(all_rows, setting("PAGE_SIZE")).get_page(
         request.GET.get("page")
