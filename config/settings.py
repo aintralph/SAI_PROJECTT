@@ -30,6 +30,10 @@ DEBUG = True
 
 ALLOWED_HOSTS = []
 
+# Number of trusted reverse proxies in front of Django. X-Forwarded-For is
+# only honored when this is greater than zero; otherwise REMOTE_ADDR is used.
+TRUSTED_PROXY_COUNT = int(os.environ.get("TRUSTED_PROXY_COUNT", "0"))
+
 
 # Application definition
 

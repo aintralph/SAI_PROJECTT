@@ -12,6 +12,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render, resolve_url
 from django.utils import timezone
 
+from operations.audit import record_audit
 from operations.models import AuditLog
 
 from .forms import (
@@ -146,14 +147,16 @@ def _replace_recognized_role(user, role_slug):
 
 
 def _audit_account(actor, account, action, old_status="", new_status="", details=""):
-    AuditLog.objects.create(
-        actor=actor,
-        module="accounts",
-        record_reference=account.username[:30],
-        action=action,
+    record_audit(
+        actor,
+        "accounts",
+        account.username,
+        action,
         old_status=old_status,
         new_status=new_status,
-        details=details[:500],
+        details=details,
+        object_type="auth.user",
+        object_id=account.pk,
     )
 
 

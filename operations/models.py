@@ -560,6 +560,11 @@ class ReferenceCounter(models.Model):
 
 
 class AuditLog(models.Model):
+    class Severity(models.TextChoices):
+        INFO = "info", "Info"
+        WARNING = "warning", "Warning"
+        CRITICAL = "critical", "Critical"
+
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -567,16 +572,36 @@ class AuditLog(models.Model):
         blank=True,
         related_name="audit_logs",
     )
+    actor_role = models.CharField(max_length=120, blank=True, default="")
     module = models.CharField(max_length=30, db_index=True)
     record_reference = models.CharField(max_length=30, db_index=True)
+    event = models.CharField(max_length=80, blank=True, default="", db_index=True)
+    object_type = models.CharField(max_length=60, blank=True, default="")
+    object_id = models.CharField(max_length=40, blank=True, default="")
     action = models.CharField(max_length=100)
     old_status = models.CharField(max_length=30, blank=True)
     new_status = models.CharField(max_length=30, blank=True)
     details = models.TextField(blank=True)
+    severity = models.CharField(
+        max_length=20,
+        choices=Severity.choices,
+        default=Severity.INFO,
+        db_index=True,
+    )
+    before = models.JSONField(default=dict, blank=True)
+    after = models.JSONField(default=dict, blank=True)
+    correlation_id = models.UUIDField(null=True, blank=True, db_index=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=300, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["module", "created_at"]),
+            models.Index(fields=["object_type", "object_id"]),
+            models.Index(fields=["event", "created_at"]),
+        ]
 
     def __str__(self):
         return f"{self.module} {self.record_reference}: {self.action}"
