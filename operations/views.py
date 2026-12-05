@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.db.models import F
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,6 +11,7 @@ from accounts.roles import role_by_slug
 from accounts.views import render_access_denied
 
 from . import services
+from .conf import setting
 from .forms import (
     AccountingReviewForm,
     AcknowledgeIssueForm,
@@ -28,6 +30,10 @@ from .forms import (
     StockAdjustmentForm,
 )
 from .models import (
+    AIReview,
+    Attachment,
+    ClientDecision,
+    ComplianceCheck,
     Delivery,
     Invoice,
     IssueSlip,
@@ -36,6 +42,7 @@ from .models import (
     PurchaseOrder,
     PurchaseRequest,
     Quotation,
+    SapPosting,
 )
 from .units import format_quantity
 from .modules import (
@@ -129,6 +136,208 @@ def _action_form(*, form, action_url, submit_label, title, description=""):
         "title": title,
         "description": description,
     }
+
+
+def _hardening_actions(request, module, obj):
+    """Links to the exception-path forms, shown only when the status allows."""
+
+    actions = []
+    if module == "needs":
+        if has_capability(request.user, "close_need") and obj.status not in {
+            MaterialNeed.Status.CLOSED,
+            MaterialNeed.Status.CANCELLED,
+        }:
+            actions.append(
+                {
+                    "label": "Close need",
+                    "url": reverse("need_close", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "cancel_need") and obj.status not in {
+            MaterialNeed.Status.CLOSED,
+            MaterialNeed.Status.CANCELLED,
+        }:
+            actions.append(
+                {
+                    "label": "Cancel need",
+                    "url": reverse("need_cancel", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "reopen_need") and obj.status in {
+            MaterialNeed.Status.CONVERTED,
+            MaterialNeed.Status.PARTIALLY_ISSUED,
+            MaterialNeed.Status.CLOSED,
+            MaterialNeed.Status.CANCELLED,
+        }:
+            actions.append(
+                {
+                    "label": "Reopen need",
+                    "url": reverse("need_reopen", args=[obj.reference]),
+                }
+            )
+    elif module == "requests":
+        if has_capability(request.user, "revise_request") and obj.status in {
+            PurchaseRequest.Status.RETURNED,
+            PurchaseRequest.Status.REJECTED,
+        }:
+            actions.append(
+                {
+                    "label": "Revise and resubmit",
+                    "url": reverse("request_revise", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "cancel_request") and obj.status not in {
+            PurchaseRequest.Status.CANCELLED,
+            PurchaseRequest.Status.SUPERSEDED,
+        }:
+            actions.append(
+                {
+                    "label": "Cancel request",
+                    "url": reverse("request_cancel", args=[obj.reference]),
+                }
+            )
+    elif module == "orders":
+        if has_capability(request.user, "revise_order") and obj.status in {
+            PurchaseOrder.Status.REJECTED,
+            PurchaseOrder.Status.DRAFT,
+        }:
+            actions.append(
+                {
+                    "label": "Revise order",
+                    "url": reverse("order_revise", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "cancel_order") and obj.status not in {
+            PurchaseOrder.Status.CANCELLED,
+            PurchaseOrder.Status.SUPERSEDED,
+            PurchaseOrder.Status.DELIVERED,
+            PurchaseOrder.Status.PARTIALLY_DELIVERED,
+        }:
+            actions.append(
+                {
+                    "label": "Cancel order",
+                    "url": reverse("order_cancel", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "record_po_reference") and obj.status == PurchaseOrder.Status.APPROVED:
+            actions.append(
+                {
+                    "label": "Dispatch to supplier",
+                    "url": reverse("order_dispatch", args=[obj.reference]),
+                }
+            )
+            actions.append(
+                {
+                    "label": "Supplier acknowledged",
+                    "url": reverse("order_acknowledge", args=[obj.reference]),
+                }
+            )
+    elif module == "deliveries":
+        if has_capability(request.user, "inspect_delivery") and obj.status == Delivery.Status.PENDING_INSPECTION:
+            actions.append(
+                {
+                    "label": "Accept delivery",
+                    "url": reverse("delivery_accept", args=[obj.reference]),
+                }
+            )
+            actions.append(
+                {
+                    "label": "Reject delivery",
+                    "url": reverse("delivery_reject", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "return_delivery") and obj.status in {
+            Delivery.Status.ACCEPTED,
+            Delivery.Status.PARTIALLY_ACCEPTED,
+        }:
+            actions.append(
+                {
+                    "label": "Return to supplier",
+                    "url": reverse("delivery_return", args=[obj.reference]),
+                }
+            )
+    elif module == "issues":
+        if has_capability(request.user, "resolve_issue_dispute") and obj.status == IssueSlip.Status.DISPUTED:
+            actions.append(
+                {
+                    "label": "Resolve dispute",
+                    "url": reverse("issue_resolve", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "cancel_issue") and obj.status in {
+            IssueSlip.Status.ISSUED,
+            IssueSlip.Status.DISPUTED,
+        }:
+            actions.append(
+                {
+                    "label": "Cancel issue",
+                    "url": reverse("issue_cancel", args=[obj.reference]),
+                }
+            )
+    elif module == "invoices":
+        if has_capability(request.user, "reopen_invoice") and obj.status in {
+            Invoice.Status.DISPUTED,
+            Invoice.Status.ON_HOLD,
+            Invoice.Status.RETURNED,
+        }:
+            actions.append(
+                {
+                    "label": "Reopen invoice",
+                    "url": reverse("invoice_reopen", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "cancel_invoice") and obj.status != Invoice.Status.CANCELLED:
+            actions.append(
+                {
+                    "label": "Cancel invoice",
+                    "url": reverse("invoice_cancel", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "approve_invoice_payment") and obj.status == Invoice.Status.MATCHED and obj.payment_status in {"not_ready", "awaiting_approval"}:
+            actions.append(
+                {
+                    "label": "Approve payment",
+                    "url": reverse("invoice_payment_approve", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "mark_invoice_paid") and obj.payment_status == "approved":
+            actions.append(
+                {
+                    "label": "Record payment",
+                    "url": reverse("invoice_payment_record", args=[obj.reference]),
+                }
+            )
+        if has_capability(request.user, "review_invoice") and obj.payment_status != "cancelled":
+            actions.append(
+                {
+                    "label": "Record credit note",
+                    "url": reverse("invoice_credit_note", args=[obj.reference]),
+                }
+            )
+    elif module == "stock":
+        if has_capability(request.user, "manage_stock"):
+            actions.append(
+                {
+                    "label": "Request stock adjustment",
+                    "url": reverse("stock_adjustment_request"),
+                }
+            )
+            actions.append(
+                {
+                    "label": "Reconcile stock report",
+                    "url": reverse("stock_reconcile"),
+                }
+            )
+    if module in {"needs", "requests", "orders", "deliveries", "invoices"} and has_capability(
+        request.user, "manage_attachments"
+    ):
+        actions.append(
+            {
+                "label": "Attach evidence",
+                "url": reverse("attachment_add", args=[module, obj.reference]),
+            }
+        )
+    return actions
 
 
 # ---------------------------------------------------------------------------
@@ -561,13 +770,31 @@ def records(request, module):
     if permitted_module is None:
         return render_access_denied(request)
 
-    rows = _rows_for_module(request.user, module)
+    all_rows = _rows_for_module(request.user, module)
+    query = request.GET.get("q", "").strip().lower()
+    if query:
+        all_rows = [
+            row
+            for row in all_rows
+            if query
+            in " ".join(
+                str(cell.get("value", ""))
+                for cell in row
+                if isinstance(cell, dict)
+            ).lower()
+        ]
+    page_obj = Paginator(all_rows, setting("PAGE_SIZE")).get_page(
+        request.GET.get("page")
+    )
+    rows = list(page_obj.object_list)
     can_create = can_create_module(request.user, module)
     return render(request, "operations/records.html", {
         "module": permitted_module,
         "columns": _MODULE_COLUMNS.get(module, []),
         "rows": rows,
-        "record_count": len(rows),
+        "page_obj": page_obj,
+        "record_count": len(all_rows),
+        "query": request.GET.get("q", ""),
         "records_connected": True,
         "data_source": "PostgreSQL",
         "title": "No records yet",
@@ -607,7 +834,38 @@ def need_detail(request, module, reference):
         "action_message": "",
         "action_form": None,
         "ledger": [],
+        "ai_enabled": setting("AI_REVIEW_ENABLED"),
+        "rules_enabled": setting("RULES_ENABLED"),
+        "can_request_ai": has_capability(request.user, "request_ai_review"),
+        "can_run_compliance": has_capability(
+            request.user, "acknowledge_compliance"
+        ),
+        "open_client_decisions": ClientDecision.objects.filter(
+            status=ClientDecision.Status.OPEN
+        ).order_by("due_at", "key")[:3],
     }
+    try:
+        hardening_obj = _get_scoped_or_404(request.user, module, reference)
+    except Http404:
+        hardening_obj = None
+    if hardening_obj is not None:
+        ctx["hardening_actions"] = _hardening_actions(
+            request, module, hardening_obj
+        )
+        object_type = hardening_obj.__class__.__name__
+        object_id = str(hardening_obj.pk)
+        ctx["ai_reviews"] = AIReview.objects.filter(
+            object_type=object_type, object_id=object_id
+        ).select_related("requested_by", "decided_by")[:5]
+        ctx["compliance_checks"] = ComplianceCheck.objects.filter(
+            object_type=object_type, object_id=object_id
+        ).order_by("-checked_at")[:20]
+        ctx["sap_postings"] = SapPosting.objects.filter(
+            object_type=object_type, object_id=object_id
+        ).order_by("-requested_at")[:5]
+        ctx["attachments"] = Attachment.objects.filter(
+            object_type=object_type, object_id=object_id
+        ).order_by("-uploaded_at")[:20]
 
     if module == "needs":
         return _detail_need(request, reference, ctx)
@@ -705,40 +963,35 @@ def _detail_pr(request, reference, ctx):
     elif obj.status == PurchaseRequest.Status.APPROVED:
         ctx["action_message"] = "This request is approved and queued for sourcing."
     elif obj.status == PurchaseRequest.Status.RETURNED:
-        if has_all_capabilities(request.user, "prepare_pr", "record_pr_reference"):
+        if has_capability(request.user, "revise_request"):
             ctx["action_message"] = (
-                "This request was returned for correction. Ask the requester to submit "
-                "a corrected new Material Need. After it exists, create a replacement PR "
-                "from the new need and record this returned PR's reference in the "
-                "replacement PR notes. This returned request and its linked need stay read-only."
+                "This request was returned for correction. Revise it to create a "
+                "linked replacement request; the returned record stays in history."
             )
-        elif has_capability(request.user, "create_need"):
-            ctx["action_message"] = (
-                "This request was returned for correction. Submit a corrected new "
-                "Material Need. PR Creator will create a replacement PR from the new "
-                "need and record this returned PR's reference in its notes. This request "
-                "and its linked need stay read-only."
-            )
-        else:
-            ctx["action_message"] = (
-                "This request was returned for correction. The requester must submit a "
-                "corrected new Material Need; PR Creator then creates a replacement PR "
-                "referencing this returned request. This request stays read-only."
-            )
-        if (
-            has_capability(request.user, "create_need")
-            and linked_need.created_by_id == request.user.id
-        ):
             ctx["actions"] = [
                 {
-                    "label": "Create corrected copy",
-                    "url": reverse(
-                        "pr_corrected_copy", args=[obj.reference]
-                    ),
+                    "label": "Revise and resubmit",
+                    "url": reverse("request_revise", args=[obj.reference]),
                 }
             ]
+        else:
+            ctx["action_message"] = (
+                "This request was returned for correction. A PR Creator must revise "
+                "and resubmit it; the returned record stays in history."
+            )
     elif obj.status == PurchaseRequest.Status.REJECTED:
-        ctx["action_message"] = "This request was rejected and is closed."
+        if has_capability(request.user, "revise_request"):
+            ctx["action_message"] = (
+                "This request was rejected. You may revise it with a reason or cancel it."
+            )
+            ctx["actions"] = [
+                {
+                    "label": "Revise and resubmit",
+                    "url": reverse("request_revise", args=[obj.reference]),
+                }
+            ]
+        else:
+            ctx["action_message"] = "This request was rejected and is closed."
     else:
         ctx["action_message"] = "No actions are available for this record in its current status."
     return render(request, "operations/need_detail.html", ctx)
@@ -790,9 +1043,12 @@ def _detail_po(request, reference, ctx):
     ctx["status"] = obj.get_status_display()
     need = obj.purchase_request.material_need
     unit = need.unit or need.material.unit
-    ordered_quantity = need.quantity
+    ordered_quantity = obj.quantity_ordered or need.quantity
     delivered_quantity = sum(
-        (delivery.quantity_received for delivery in obj.deliveries.all()),
+        (
+            delivery.quantity_accepted - delivery.quantity_returned
+            for delivery in obj.deliveries.exclude(status=Delivery.Status.REJECTED)
+        ),
         start=0,
     )
     ctx["fields"] = [
@@ -800,9 +1056,11 @@ def _detail_po(request, reference, ctx):
         {"label": "Purchase request", "value": obj.purchase_request.reference},
         {"label": "Supplier", "value": str(obj.supplier)},
         {"label": "PO reference", "value": obj.sap_po_number or "Not recorded"},
-        {"label": "Total amount", "value": str(obj.total_amount)},
-        {"label": "Ordered quantity", "value": format_quantity(ordered_quantity, unit)},
-        {"label": "Delivered quantity", "value": format_quantity(delivered_quantity, unit)},
+        {"label": "Quantity ordered", "value": format_quantity(ordered_quantity, unit)},
+        {"label": "Unit price", "value": f"{obj.unit_price} {obj.currency}".strip()},
+        {"label": "Total amount", "value": f"{obj.total_amount} {obj.currency}".strip()},
+        {"label": "Accepted quantity", "value": format_quantity(delivered_quantity, unit)},
+        {"label": "Dispatch", "value": obj.get_dispatch_status_display()},
         {"label": "Status", "value": obj.get_status_display()},
         {"label": "Created by", "value": obj.created_by.username},
         {"label": "Reviewed by", "value": obj.reviewed_by.username if obj.reviewed_by else "—"},
@@ -851,21 +1109,38 @@ def _detail_delivery(request, reference, ctx):
     obj = _get_scoped_or_404(request.user, "deliveries", reference)
     need = obj.purchase_order.purchase_request.material_need
     unit = need.unit or need.material.unit
-    ctx["status"] = "Received"
+    ctx["status"] = obj.get_status_display()
     ctx["fields"] = [
         {"label": "Reference", "value": obj.reference},
         {"label": "Purchase order", "value": obj.purchase_order.reference},
+        {"label": "Status", "value": obj.get_status_display()},
         {"label": "Quantity received", "value": f"{obj.quantity_received} {unit}".strip()},
+        {"label": "Quantity accepted", "value": f"{obj.quantity_accepted} {unit}".strip()},
+        {"label": "Quantity rejected", "value": f"{obj.quantity_rejected} {unit}".strip()},
+        {"label": "Quantity returned", "value": f"{obj.quantity_returned} {unit}".strip()},
         {"label": "Delivery date", "value": str(obj.delivery_date)},
-        {"label": "GR reference", "value": obj.sap_gr_number or "Not recorded"},
+        {"label": "GR reference", "value": obj.sap_gr_number or "Deferred / not recorded"},
+        {"label": "Batch", "value": obj.batch_number or "—"},
+        {"label": "Expiry", "value": str(obj.expiry_date) if obj.expiry_date else "—"},
+        {"label": "Inspection notes", "value": obj.inspection_notes or "—"},
         {"label": "Remarks", "value": obj.remarks or "—"},
         {"label": "Received by", "value": obj.received_by.username},
+        {"label": "Inspected by", "value": obj.inspected_by.username if obj.inspected_by else "Pending"},
     ]
     ctx["chain"] = _chain_links(
         request.user,
         [("orders", obj.purchase_order.reference)],
     )
-    ctx["action_message"] = "Delivery records are read-only after recording."
+    if obj.status == Delivery.Status.PENDING_INSPECTION:
+        ctx["action_message"] = "Awaiting inspection. Stock has not been posted yet."
+    elif obj.status == Delivery.Status.ACCEPTED:
+        ctx["action_message"] = "Accepted. Stock was posted on acceptance."
+    elif obj.status == Delivery.Status.PARTIALLY_ACCEPTED:
+        ctx["action_message"] = "Partially accepted. Only the accepted quantity was posted to stock."
+    elif obj.status == Delivery.Status.REJECTED:
+        ctx["action_message"] = "Rejected. No stock was posted; procurement must resolve the delivery."
+    elif obj.status == Delivery.Status.RETURNED:
+        ctx["action_message"] = "Returned to supplier. The accepted stock was reversed."
     return render(request, "operations/need_detail.html", ctx)
 
 
@@ -916,6 +1191,9 @@ def _detail_issue(request, reference, ctx):
         {"label": "Issued at", "value": obj.issued_at.strftime("%Y-%m-%d %H:%M")},
         {"label": "Acknowledged by", "value": obj.acknowledged_by.username if obj.acknowledged_by else "Pending"},
         {"label": "Condition notes", "value": obj.condition_notes or "—"},
+        {"label": "Resolution", "value": obj.get_resolution_display() if obj.resolution else "—"},
+        {"label": "Resolution notes", "value": obj.resolution_notes or "—"},
+        {"label": "Resolved by", "value": obj.resolved_by.username if obj.resolved_by else "—"},
     ]
     links = []
     if obj.material_need:
@@ -933,7 +1211,14 @@ def _detail_issue(request, reference, ctx):
     elif obj.status == IssueSlip.Status.ACKNOWLEDGED:
         ctx["action_message"] = "This issue has been acknowledged by the requester."
     elif obj.status == IssueSlip.Status.DISPUTED:
-        ctx["action_message"] = "This issue is disputed. The condition note is recorded."
+        ctx["action_message"] = (
+            "This issue is disputed. A Stockroom Lead must resolve it by restocking, "
+            "replacing, writing off, or accepting the item."
+        )
+    elif obj.status == IssueSlip.Status.RESOLVED:
+        ctx["action_message"] = "This dispute has been resolved and the resolution is audited."
+    elif obj.status == IssueSlip.Status.CANCELLED:
+        ctx["action_message"] = "This issue was cancelled. Stock was not restored automatically."
     else:
         ctx["action_message"] = "No actions are available for this record."
     return render(request, "operations/need_detail.html", ctx)
@@ -945,8 +1230,14 @@ def _detail_invoice(request, reference, ctx):
     ctx["fields"] = [
         {"label": "Reference", "value": obj.reference},
         {"label": "Invoice number", "value": obj.invoice_number},
-        {"label": "Amount", "value": str(obj.amount)},
+        {"label": "Supplier", "value": obj.supplier.name if obj.supplier else "—"},
+        {"label": "Invoice date", "value": str(obj.invoice_date) if obj.invoice_date else "—"},
+        {"label": "Amount", "value": f"{obj.amount} {obj.currency}".strip()},
+        {"label": "Quantity invoiced", "value": str(obj.quantity_invoiced)},
         {"label": "Status", "value": obj.get_status_display()},
+        {"label": "Match status", "value": obj.match_status or "Not computed"},
+        {"label": "Payment status", "value": obj.get_payment_status_display()},
+        {"label": "Payment reference", "value": obj.payment_reference or "—"},
         {"label": "Purchase order", "value": obj.purchase_order.reference},
         {"label": "Delivery / GR", "value": obj.delivery.reference if obj.delivery else "—"},
         {"label": "Logged by", "value": obj.logged_by.username},
@@ -955,6 +1246,20 @@ def _detail_invoice(request, reference, ctx):
         {"label": "DCT remarks", "value": obj.remarks or "—"},
         {"label": "Review remarks", "value": obj.review_remarks or "—"},
     ]
+    match = obj.matches.order_by("-computed_at").first()
+    if match is not None:
+        ctx["fields"].extend(
+            [
+                {"label": "Match result", "value": match.result},
+                {"label": "Ordered value", "value": str(match.ordered_value)},
+                {"label": "Accepted value", "value": str(match.accepted_value)},
+                {"label": "Invoiced value", "value": str(match.invoiced_value)},
+                {"label": "Price variance", "value": str(match.price_variance)},
+                {"label": "Quantity variance", "value": str(match.quantity_variance)},
+                {"label": "Tolerance", "value": str(match.tolerance)},
+                {"label": "Match computed", "value": match.computed_at.strftime("%Y-%m-%d %H:%M")},
+            ]
+        )
     links = [("orders", obj.purchase_order.reference)]
     if obj.delivery:
         links.append(("deliveries", obj.delivery.reference))
@@ -974,7 +1279,7 @@ def _detail_invoice(request, reference, ctx):
             action_url=reverse("invoice_review", args=[obj.reference]),
             submit_label="Record review outcome",
             title="Accounting review",
-            description="Record matched, disputed, on hold, or returned. A typed GR reference is not an SAP verification.",
+            description="Record matched, disputed, on hold, or returned. Matching is computed against the PO and accepted receipts.",
         )
     else:
         ctx["action_message"] = "No actions are available for this record in its current status for your role."
@@ -1235,6 +1540,7 @@ def _create_po(request, permitted_module, nav_modules):
                 quotation=form.cleaned_data["quotation"],
                 sap_po_number=form.cleaned_data["sap_po_number"],
                 total_amount=form.cleaned_data["total_amount"],
+                amount_override_reason=form.cleaned_data["amount_override_reason"],
             )
         except services.WorkflowError as error:
             form.add_error(None, str(error))
@@ -1271,7 +1577,10 @@ def _create_delivery(request, permitted_module, nav_modules):
         except services.WorkflowError as error:
             form.add_error(None, str(error))
         else:
-            messages.success(request, "Delivery recorded. GR reference saved as typed text.")
+            messages.success(
+                request,
+                "Delivery recorded and awaiting inspection. Stock is not posted yet.",
+            )
             return redirect("need_detail", module="deliveries", reference=obj.reference)
     return _render_form(request, permitted_module, nav_modules, form)
 
@@ -1342,6 +1651,9 @@ def _create_invoice(request, permitted_module, nav_modules):
                 invoice_number=form.cleaned_data["invoice_number"],
                 amount=form.cleaned_data["amount"],
                 remarks=form.cleaned_data["remarks"],
+                invoice_date=form.cleaned_data["invoice_date"],
+                quantity_invoiced=form.cleaned_data["quantity_invoiced"],
+                currency=form.cleaned_data["currency"],
             )
         except services.WorkflowError as error:
             form.add_error(None, str(error))
@@ -1520,6 +1832,8 @@ def invoice_review(request, reference):
             invoice=obj,
             outcome=form.cleaned_data["outcome"],
             remarks=form.cleaned_data["remarks"],
+            override_match=form.cleaned_data["override_match"],
+            override_reason=form.cleaned_data["override_reason"],
         )
     except services.WorkflowError as error:
         messages.error(request, str(error))

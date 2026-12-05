@@ -37,6 +37,7 @@
     {% endif %}
     <form method="post" action="" class="form{% if module.key == 'needs' %} form-wide{% endif %}" data-operational-form novalidate>
       {% csrf_token %}
+      <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
       {% if module.key == "needs" %}
         {% include "operations/partials/material_need_form.html" %}
       {% else %}

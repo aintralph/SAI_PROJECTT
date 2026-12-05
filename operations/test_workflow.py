@@ -357,6 +357,7 @@ class MaterialNeedWorkflowTests(TestCase):
         site = make_user("nonstd_site", "procurement-site-lead", self.department)
         strategic = make_user("nonstd_strategic", "procurement-strategic-lead", self.department)
         sic = make_user("nonstd_sic", "sic-stockroom-gr-creator", self.department)
+        stockroom = make_user("nonstd_stockroom", "stockroom-lead", self.department)
 
         need = services.create_material_need(
             self.enduser,
@@ -405,6 +406,7 @@ class MaterialNeedWorkflowTests(TestCase):
             delivery_date="2026-11-28",
             gr_reference="GR-NONSTD-1",
         )
+        services.accept_delivery(stockroom, delivery=delivery, gr_reference="GR-NONSTD-1")
         issue = services.record_issue(
             sic,
             material=need.material,
@@ -738,6 +740,9 @@ class DeliveryStockIssueWorkflowTests(TestCase):
         self.specialist = make_user("del_specialist", "procurement-specialist", self.department)
         self.site_lead = make_user("del_site", "procurement-site-lead", self.department)
         self.sic = make_user("del_sic", "sic-stockroom-gr-creator", self.department)
+        self.stockroom_lead = make_user(
+            "del_stockroom", "stockroom-lead", self.department
+        )
         self.need = make_need(self.enduser, self.department, self.material, quantity="10")
         self.purchase_request = services.create_purchase_request(
             self.pr_creator, material_need=self.need
@@ -783,6 +788,9 @@ class DeliveryStockIssueWorkflowTests(TestCase):
             gr_reference="GR-TYPED-001",
             remarks="Partial",
         )
+        services.accept_delivery(
+            self.stockroom_lead, delivery=first, gr_reference="GR-TYPED-001"
+        )
         self.purchase_order.refresh_from_db()
         self.material.refresh_from_db()
         self.assertEqual(self.purchase_order.status, PurchaseOrder.Status.PARTIALLY_DELIVERED)
@@ -791,7 +799,7 @@ class DeliveryStockIssueWorkflowTests(TestCase):
         movement = StockMovement.objects.get(delivery=first)
         self.assertEqual(movement.delta, Decimal("4"))
         self.assertEqual(movement.reason, StockMovement.Reason.DELIVERY_RECEIPT)
-        self.assertEqual(movement.actor, self.sic)
+        self.assertEqual(movement.actor, self.stockroom_lead)
 
         second = services.record_delivery(
             self.sic,
@@ -799,6 +807,9 @@ class DeliveryStockIssueWorkflowTests(TestCase):
             quantity_received="6",
             delivery_date="2026-11-28",
             gr_reference="GR-TYPED-002",
+        )
+        services.accept_delivery(
+            self.stockroom_lead, delivery=second, gr_reference="GR-TYPED-002"
         )
         self.purchase_order.refresh_from_db()
         self.material.refresh_from_db()
@@ -875,7 +886,7 @@ class DeliveryStockIssueWorkflowTests(TestCase):
         self.need.refresh_from_db()
         self.assertEqual(issue.status, IssueSlip.Status.ACKNOWLEDGED)
         self.assertEqual(issue.acknowledged_by, self.enduser)
-        self.assertEqual(self.need.status, MaterialNeed.Status.ISSUED)
+        self.assertEqual(self.need.status, MaterialNeed.Status.PARTIALLY_ISSUED)
         self.assertEqual(
             AuditLog.objects.filter(
                 module="issues", record_reference=issue.reference, action="Issue acknowledged"

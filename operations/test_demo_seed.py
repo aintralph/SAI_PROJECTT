@@ -384,7 +384,7 @@ class DemoWorkflowSeedTests(TestCase):
         self.assertTrue(
             all(material.stock_on_hand == 4 for material in workflow_materials)
         )
-        self.assertEqual(audit_after_first, 13 * len(WORKFLOW_SPECS))
+        self.assertEqual(audit_after_first, 15 * len(WORKFLOW_SPECS))
         self.assertEqual(audit_after_second, audit_after_first)
         self.assertEqual(get_user_model().objects.count(), users_before)
         self.assertEqual(Group.objects.count(), groups_before)

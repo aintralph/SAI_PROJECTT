@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Exceptions | Sample Project{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="{% static 'css/operational.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page-head"><div><h1>Exception centre</h1><p>Every blocked or deferred record should be visible here with an owner and a next action.</p></div></div>
+<section class="panel">
+  <div class="panel-head"><h2>{{ items|length }} open exception{{ items|length|pluralize }}</h2></div>
+  <div class="panel-body">
+    {% if items %}
+      <table>
+        <thead><tr><th>Reference</th><th>Module</th><th>Reason</th><th>Age (days)</th><th>Open</th></tr></thead>
+        <tbody>
+          {% for item in items %}
+            <tr>
+              <td class="mono">{{ item.reference }}</td>
+              <td>{{ item.module }}</td>
+              <td>{{ item.reason }}</td>
+              <td>{{ item.age }}</td>
+              <td>
+                {% if item.module == "sap" %}
+                  <a class="btn btn-ghost" href="{% url 'sap_queue' %}">Open SAP queue</a>
+                {% elif item.module == "stock_adjustment" %}
+                  <a class="btn btn-ghost" href="{% url 'stock_adjustment_detail' item.pk %}">Open adjustment</a>
+                {% else %}
+                  <a class="btn btn-ghost" href="{% url 'need_detail' item.module item.reference %}">Open record</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p>No open exceptions.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -2,6 +2,7 @@
 
 from django.utils.text import slugify
 
+from .context import current_correlation_id, current_request_ip, current_user_agent
 from .models import AuditLog
 
 
@@ -63,7 +64,9 @@ def record_audit(
         severity=_severity(severity),
         before=before or {},
         after=after or {},
-        correlation_id=correlation_id,
-        ip_address=ip_address,
-        user_agent=str(user_agent or "")[:300],
+        correlation_id=(
+            correlation_id if correlation_id is not None else current_correlation_id()
+        ),
+        ip_address=ip_address if ip_address is not None else current_request_ip(),
+        user_agent=str(user_agent or current_user_agent() or "")[:300],
     )

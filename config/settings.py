@@ -56,6 +56,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "operations.middleware.RequestContextMiddleware",
+    "operations.idempotency_middleware.IdempotencyMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -70,6 +72,8 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "operations.context_processors.idempotency_key",
+                "operations.context_processors.control_access",
             ],
         },
     },
@@ -132,6 +136,31 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+
+MEDIA_URL = "media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+OPERATIONS = {
+    "PAGE_SIZE": 50,
+    "EXPORT_ROW_LIMIT": 5000,
+    "SAP_MODE": os.environ.get("SAP_MODE", "deferred"),
+    "SAP_OUTBOX_ENABLED": os.environ.get("SAP_OUTBOX_ENABLED", "1") == "1",
+    "SAP_MAX_ATTEMPTS": 5,
+    "SAP_TIMEOUT_SECONDS": 20,
+    "AI_REVIEW_ENABLED": os.environ.get("AI_REVIEW_ENABLED", "0") == "1",
+    "AI_PROVIDER": os.environ.get("AI_PROVIDER", "null"),
+    "RULES_ENABLED": True,
+    "INVOICE_AMOUNT_TOLERANCE": "0.01",
+    "STOCK_ADJUSTMENT_THRESHOLD": "500.00",
+    "RESERVATION_TTL_DAYS": 14,
+    "CONFIRMATION_TTL_MINUTES": 15,
+}
+
+AI_ENDPOINT = os.environ.get("AI_ENDPOINT", "")
+AI_TOKEN = os.environ.get("AI_TOKEN", "")
+AI_MODEL = os.environ.get("AI_MODEL", "advisory-v1")
+SAP_ENDPOINT = os.environ.get("SAP_ENDPOINT", "")
+SAP_TOKEN = os.environ.get("SAP_TOKEN", "")
 
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "/"

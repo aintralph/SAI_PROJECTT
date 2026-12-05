@@ -54,6 +54,13 @@ EXPECTED_ACCESS = {
         "stock": "act",
         "issues": "act",
     },
+    "stockroom-lead": {
+        "requests": "read",
+        "orders": "read",
+        "deliveries": "act",
+        "stock": "act",
+        "issues": "act",
+    },
     "dct": {"orders": "read", "deliveries": "read", "invoices": "act"},
     "accounting-finance": {"orders": "read", "invoices": "act"},
 }
@@ -84,9 +91,23 @@ class RoleMatrixTests(TestCase):
 
     def test_system_administrator_role_and_workspace_are_unchanged(self):
         role = role_by_slug("system-administrator")
-        self.assertEqual(role["capabilities"], ("manage_users", "view_audit"))
+        self.assertEqual(
+            role["capabilities"],
+            (
+                "manage_users",
+                "view_audit",
+                "manage_sap",
+                "view_sap_queue",
+                "export_records",
+                "view_exceptions",
+                "manage_client_decisions",
+            ),
+        )
         self.assertEqual(ROLE_ACCESS["system-administrator"], {})
-        self.assertEqual(capabilities_for("system-administrator"), ("manage_users", "view_audit"))
+        self.assertEqual(
+            capabilities_for("system-administrator"),
+            role["capabilities"],
+        )
 
         department = make_department()
         sysadmin = make_user("sysadmin_matrix", "system-administrator", department)
