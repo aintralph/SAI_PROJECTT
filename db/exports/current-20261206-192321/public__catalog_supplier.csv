@@ -1,0 +1,2 @@
+id,created_at,updated_at,public_id,code,name,contact_name,contact_email,contact_phone,payment_terms,is_active,tenant_id
+1,2026-12-06 09:25:28.707935+00,2026-12-06 09:25:28.707935+00,9d82116f-d7e9-4ed9-961f-09efcc865bdd,supplier-a,Supplier A,Supplier A Contact,supplier-a@example.invalid,"",30 days,t,1

@@ -1,0 +1,11 @@
+id,password,last_login,is_superuser,username,first_name,last_name,email,is_staff,is_active,date_joined
+1,pbkdf2_sha256$1500000$xVi8TLST1wwQTur93GctO8$DYpcXkeJQ9mccM/wMQnP/vJwnENfVApuiabLpEg8SzY=,2026-12-05 17:52:09.978888+00,t,SuperUser1,"","",super@gmail.com,t,t,2026-11-26 16:37:40.737746+00
+20,pbkdf2_sha256$1500000$GosGBIMS8r3A2KWP3FoGD1$DyduxtQ3MlSnzHirIFKvAW7e48DbEHT3zkWvFKQN2bg=,,f,admin,System,Administrator,admin@sai.local,t,t,2026-12-06 09:25:40.306768+00
+21,pbkdf2_sha256$1500000$bWPiyV9FHhM2XjjuEpffqG$dIOBBboPPikGlGeaBAQ6nbXgdvPiS7YBay99YUprH3s=,2026-12-06 16:55:16.570461+00,f,requester,Requestor,"",requester@sai.local,f,t,2026-12-06 09:25:44.338093+00
+27,pbkdf2_sha256$1500000$vsu9puK0xofdQOOensrCAW$xOdpgPbLf2qtwN3qXyTNHG2T731itq8GECFfaQ6QDR8=,,f,procurement,Procurement,Specialist,procurement@sai.local,f,t,2026-12-06 16:57:33.299814+00
+22,pbkdf2_sha256$1500000$TVMAy7xdR12F9OnaE3GI7B$uJVo/PPVN2BdEO2k3KWhd15g8eqOH11TijVbN3j+jgc=,,f,odm,ODM,Reviewer,odm@sai.local,f,t,2026-12-06 09:25:46.718697+00
+23,pbkdf2_sha256$1500000$DhozXGBCOg0tVArTniAWHN$v2StjBiW3mbfoCgG96Z15/RU9SqsL5L1QadYhSDhCyQ=,2026-12-06 16:55:09.389295+00,f,sitelead,Site,Lead,sitelead@sai.local,f,t,2026-12-06 09:25:48.586681+00
+24,pbkdf2_sha256$1500000$yqSyebjhqWkvVeLiG4yqiW$UV3DjuTilnuQXZ/2x21Fu89eTZZhkv3tBfsd5eJaa2A=,,f,strategiclead,Strategic,Lead,strategiclead@sai.local,f,t,2026-12-06 09:25:50.691855+00
+25,pbkdf2_sha256$1500000$qrv2LMoaBqT7fZDZxFfxyI$4wuN8nRI/ntGdsNJEwgL3q6SaNPR/emiKSwBZdyBAvo=,,f,finance,Finance,"",finance@sai.local,f,t,2026-12-06 09:25:52.969844+00
+26,pbkdf2_sha256$1500000$IjQfwlWoEFzwskbMhQNKn7$XdY/rn8q5PhWSHwygnaG0xOAXO79itt2AMLHyoMyiYY=,,f,store,Storekeeper,"",store@sai.local,f,t,2026-12-06 09:25:54.778578+00
+28,pbkdf2_sha256$1500000$qUs2BECwbvz70VTFe5U7e8$QSSwQ+zYhGMyVNHsO5ph58074eoRYR0Q7bygktQZOn4=,,f,stockroomlead,Stockroom,Lead,stockroomlead@sai.local,f,t,2026-12-06 17:13:55.002893+00

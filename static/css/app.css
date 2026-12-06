@@ -1,0 +1,243 @@
+/* SAI platform additions built on the existing design tokens. */
+
+.auth-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface-2);
+}
+
+.auth-card {
+  width: min(420px, 100%);
+}
+
+.auth-card .panel-head h1 {
+  font-size: 16px;
+  margin: 0;
+}
+
+.auth-card .form {
+  max-width: none;
+}
+
+.stack {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.stack-sm {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.kpi {
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.kpi span {
+  display: block;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.kpi strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 24px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.form-actions,
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.btn-danger:hover {
+  background: var(--danger-wash);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.alert-error {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.alert-success {
+  background: var(--ok-wash);
+  color: var(--ok);
+}
+
+.alert-warning {
+  background: var(--warn-wash);
+  color: var(--warn);
+}
+
+.alert-info {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.timeline li {
+  padding: 8px 0;
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.timeline li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.timeline p {
+  margin: 4px 0 0;
+}
+
+.refine-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.refine-row .input {
+  flex: 1;
+}
+
+table .input {
+  height: 30px;
+  min-width: 90px;
+}
+
+table textarea.input {
+  min-height: 60px;
+}
+
+.mini .t > span {
+  display: block;
+}
+
+@media (max-width: 960px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .refine-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Requisition line editor */
+.line-list {
+  display: grid;
+  gap: 12px;
+}
+
+.line-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 12px 14px 14px;
+}
+
+.line-card.is-non-standard {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.line-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.line-number {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.line-type {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.line-type label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.line-type .input {
+  height: 30px;
+  min-width: 170px;
+}
+
+.line-remove {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.line-card [hidden] {
+  display: none !important;
+}
+
+[data-non-standard-note] {
+  margin: 8px 0 0;
+}
+
+/* Keep the topbar theme control and account label on one line. */
+.topbar-right{flex-wrap:nowrap}
+.topbar-right .role-pill{white-space:nowrap}
+.topbar-right .theme-btn{flex:0 0 auto}

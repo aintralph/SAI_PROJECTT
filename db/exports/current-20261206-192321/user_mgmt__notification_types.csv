@@ -1,0 +1,6 @@
+id,code,name,is_active
+1,security_alert,Security alert,t
+2,approval_request,Approval request,t
+3,weekly_digest,Weekly digest,t
+4,system_maintenance,System maintenance,t
+5,role_change,Role change,t

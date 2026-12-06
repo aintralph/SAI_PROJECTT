@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Sourcing | SAI Platform{% endblock %}
+{% block crumb %}Sourcing{% endblock %}
+{% block topbar_actions %}
+  <a class="btn" href="{% url 'sourcing:rfq_create' %}">New RFQ</a>
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Sourcing</h1><p>Issue RFQs, record supplier quotations, compare offers, and award the order.</p></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Approved requisitions</h2><span class="count">{{ approved_requisitions|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Requester</th><th>Department</th><th>Status</th><th>Urgency</th><th>Needed by</th><th></th></tr></thead>
+      <tbody>
+        {% for requisition in approved_requisitions %}
+          <tr>
+            <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
+            <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
+            <td>{{ requisition.department|default:"—" }}</td>
+            <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
+            <td>
+              {% if requisition.is_urgent %}
+                <span class="badge badge-neutral">Urgent · {{ requisition.get_urgency_source_display }}</span>
+              {% else %}
+                <span class="muted">No</span>
+              {% endif %}
+            </td>
+            <td>{{ requisition.needed_by|date:"Y-m-d"|default:"—" }}</td>
+            <td>
+              <a class="btn btn-ghost" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7"><div class="empty"><h3>No approved requisitions</h3><p>Approved requests will appear here for sourcing.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel mt">
+  <div class="panel-head"><h2>RFQs</h2><span class="count">{{ rfqs|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>RFQ</th><th>Requisition</th><th>Status</th><th>Buyer</th><th>Due</th><th>Quotations</th></tr></thead>
+      <tbody>
+        {% for rfq in rfqs %}
+          <tr>
+            <td><a href="{{ rfq.get_absolute_url }}">{{ rfq.reference }}</a></td>
+            <td>{{ rfq.requisition.reference }}</td>
+            <td><span class="badge badge-neutral">{{ rfq.get_status_display }}</span></td>
+            <td>{{ rfq.buyer.get_username|default:"—" }}</td>
+            <td>{{ rfq.due_at|date:"Y-m-d"|default:"—" }}</td>
+            <td>{{ rfq.quotations.count }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6"><div class="empty"><h3>No RFQs yet</h3><p>Create an RFQ from an approved requisition.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

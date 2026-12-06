@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ delivery.reference }} | Receiving{% endblock %}
+{% block crumb %}Receiving / {{ delivery.reference }}{% endblock %}
+{% block topbar_actions %}
+  {% if can_inspect %}
+    <a class="btn" href="{% url 'receiving:inspect' delivery.public_id %}">Inspect delivery</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ delivery.reference }}</h1><p>{{ delivery.purchase_order.reference }} · {{ delivery.supplier.name }} · {{ delivery.warehouse.name }}</p></div>
+  <div class="actions"><span class="badge badge-neutral">{{ delivery.get_status_display }}</span></div>
+</div>
+
+<div class="cols">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Lines</h2><span class="count">{{ delivery.lines.count }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Item</th><th>Expected</th><th>Received</th><th>Accepted</th><th>Rejected</th><th>Inspection</th><th>NCR</th></tr></thead>
+          <tbody>
+            {% for line in delivery.lines.all %}
+              <tr>
+                <td>{{ line.purchase_order_line.description }}</td>
+                <td>{{ line.quantity_expected }}</td>
+                <td>{{ line.quantity_received }}</td>
+                <td>{{ line.quantity_accepted }}</td>
+                <td>{{ line.quantity_rejected }}</td>
+                <td>{{ line.inspection.get_result_display|default:"—" }}</td>
+                <td>
+                  {% for ncr in line.non_conformances.all %}
+                    <span class="badge badge-neutral">{{ ncr.get_status_display }}</span>
+                  {% empty %}—{% endfor %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Details</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>PO</dt><dd><a href="{{ delivery.purchase_order.get_absolute_url }}">{{ delivery.purchase_order.reference }}</a></dd>
+          <dt>Status</dt><dd>{{ delivery.get_status_display }}</dd>
+          <dt>Warehouse</dt><dd>{{ delivery.warehouse.name }}</dd>
+          <dt>Received</dt><dd>{{ delivery.received_at|date:"Y-m-d H:i" }}</dd>
+          <dt>Inspected</dt><dd>{{ delivery.inspected_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+        {% if delivery.notes %}<p class="note">{{ delivery.notes }}</p>{% endif %}
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}

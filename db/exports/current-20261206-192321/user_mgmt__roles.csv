@@ -1,0 +1,6 @@
+id,code,name,description,is_system,created_at,updated_at
+1,standard_user,Standard User,Regular workspace user.,t,2026-12-06 19:14:28.618917+00,2026-12-06 19:14:28.618917+00
+2,manager,Manager,Team manager with reporting access.,t,2026-12-06 19:14:28.618917+00,2026-12-06 19:14:28.618917+00
+3,admin,Administrator,Full user and access administration.,t,2026-12-06 19:14:28.618917+00,2026-12-06 19:14:28.618917+00
+4,auditor,Auditor,Read-only compliance and audit access.,t,2026-12-06 19:14:28.618917+00,2026-12-06 19:14:28.618917+00
+5,support,Support Agent,User support and ticket handling.,t,2026-12-06 19:14:28.618917+00,2026-12-06 19:14:28.618917+00

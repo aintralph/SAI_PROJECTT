@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}{{ rfq.reference }} | Sourcing{% endblock %}
+{% block crumb %}Sourcing / {{ rfq.reference }}{% endblock %}
+{% block topbar_actions %}
+  {% if rfq.is_open %}
+    <a class="btn" href="{% url 'sourcing:quotation_create' rfq.public_id %}">Record quotation</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ rfq.reference }}</h1>
+    <p>{{ rfq.requisition.reference }} · {{ rfq.get_status_display }} · buyer {{ rfq.buyer.get_username|default:"—" }}</p>
+  </div>
+  <div class="actions"><span class="badge badge-neutral">{{ rfq.get_status_display }}</span></div>
+</div>
+
+<div class="cols">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Requisition lines</h2><span class="count">{{ requisition_lines|length }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>#</th><th>Type</th><th>Item</th><th>Specification</th><th>Quantity</th></tr></thead>
+          <tbody>
+            {% for line in requisition_lines %}
+              <tr>
+                <td>{{ line.line_no }}</td>
+                <td>{{ line.item_type_label }}</td>
+                <td>{{ line.display_description }}</td>
+                <td>{{ line.specification|default:"—" }}</td>
+                <td>{{ line.quantity }} {{ line.unit }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel mt">
+      <div class="panel-head"><h2>Quotations</h2><span class="count">{{ rfq.quotations.count }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Supplier</th><th>Reference</th><th>Total</th><th>Lead time</th><th>Warranty</th><th>Compliant</th><th>Status</th><th>Award</th></tr></thead>
+          <tbody>
+            {% for row in quotation_rows %}
+              <tr>
+                <td>{{ row.quotation.supplier.name }}</td>
+                <td>{{ row.quotation.reference }}</td>
+                <td>{{ row.quotation.currency }} {{ row.quotation.total_amount }}</td>
+                <td>{{ row.lead_time }} day{{ row.lead_time|pluralize }}</td>
+                <td>{{ row.warranty }}</td>
+                <td>{% if row.compliant %}Yes{% else %}<span class="badge badge-neutral">No</span>{% endif %}</td>
+                <td><span class="badge badge-neutral">{{ row.quotation.get_status_display }}</span></td>
+                <td>
+                  {% if can_award %}
+                    <form method="post" action="{% url 'sourcing:award' rfq.public_id %}" class="inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="quotation_id" value="{{ row.quotation.id }}">
+                      <input class="input" type="text" name="rationale" placeholder="Award rationale" required>
+                      <button class="btn" type="submit">Award</button>
+                    </form>
+                  {% else %}
+                    {% if row.quotation.status == "selected" %}<span class="badge badge-active">Selected</span>{% else %}—{% endif %}
+                  {% endif %}
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="8"><div class="empty"><h3>No quotations recorded</h3><p>Record at least one supplier quotation to continue.</p></div></td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>RFQ details</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Requisition</dt><dd><a href="{{ rfq.requisition.get_absolute_url }}">{{ rfq.requisition.reference }}</a></dd>
+          <dt>Status</dt><dd>{{ rfq.get_status_display }}</dd>
+          <dt>Issued</dt><dd>{{ rfq.issued_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+          <dt>Due</dt><dd>{{ rfq.due_at|date:"Y-m-d"|default:"—" }}</dd>
+        </dl>
+        {% if rfq.notes %}<p class="note">{{ rfq.notes }}</p>{% endif %}
+      </div>
+    </section>
+    {% if award %}
+      <section class="panel mt">
+        <div class="panel-head"><h2>Award</h2></div>
+        <div class="panel-body">
+          <p><b>{{ award.quotation.supplier.name }}</b> · {{ award.quotation.currency }} {{ award.quotation.total_amount }}</p>
+          <p class="hint">{{ award.rationale|default:"No rationale recorded." }}</p>
+          {% if award.purchase_order %}
+            <a class="btn" href="{{ award.purchase_order.get_absolute_url }}">Open {{ award.purchase_order.reference }}</a>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

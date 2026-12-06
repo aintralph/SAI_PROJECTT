@@ -1,0 +1,17 @@
+from django.urls import path
+
+from . import views
+
+app_name = "sourcing"
+
+urlpatterns = [
+    path("", views.sourcing_home, name="home"),
+    path("rfq/new/", views.rfq_create, name="rfq_create"),
+    path("rfq/<uuid:public_id>/", views.rfq_detail, name="rfq_detail"),
+    path(
+        "rfq/<uuid:public_id>/quotations/new/",
+        views.quotation_create,
+        name="quotation_create",
+    ),
+    path("rfq/<uuid:public_id>/award/", views.award, name="award"),
+]

@@ -1,33 +1,38 @@
 {% load static %}
 <aside class="side">
   <div class="brand">
-    {% include "partials/mark.svg" %}
     <div>
-      <div class="brand-name">{{ brand_name|default:"Sample Project" }}</div>
-      <div class="brand-sub">{{ brand_sub|default:"Indirect materials" }}</div>
+      <div class="brand-name">SAI Platform</div>
+      <div class="brand-sub">Indirect materials</div>
     </div>
   </div>
 
   {% if request.user.is_authenticated %}
     <nav class="nav" aria-label="Primary navigation">
-      {% if is_system_administrator or is_django_superuser %}
-      <a class="nav-item{% if admin_active %} on{% endif %}"
-         href="{% url 'system_admin_dashboard' %}"{% if admin_active %} aria-current="page"{% endif %}>Administration</a>
-      {% if can_view_exceptions or can_view_sap or can_manage_decisions or can_view_audit %}
-      <a class="nav-item{% if operations_active %} on{% endif %}"
-         href="{% url 'operations_home' %}"{% if operations_active %} aria-current="page"{% endif %}>Operations</a>
+      <a class="nav-item{% if request.resolver_match.namespace == 'dashboard' %} on{% endif %}"
+         href="{% url 'dashboard:home' %}">Dashboard</a>
+      <a class="nav-item{% if request.resolver_match.namespace == 'workflow' %} on{% endif %}"
+         href="{% url 'workflow:tasks' %}">My tasks</a>
+      <a class="nav-item{% if request.resolver_match.namespace == 'requisitions' %} on{% endif %}"
+         href="{% url 'requisitions:list' %}">Requisitions</a>
+      {% if can_procure %}
+        <a class="nav-item{% if request.resolver_match.namespace == 'sourcing' %} on{% endif %}"
+           href="{% url 'sourcing:home' %}">Sourcing</a>
+        <a class="nav-item{% if request.resolver_match.namespace == 'purchasing' %} on{% endif %}"
+           href="{% url 'purchasing:list' %}">Purchasing</a>
       {% endif %}
-      {% else %}
-      <a class="nav-item{% if my_work_active %} on{% endif %}"
-         href="{% url 'dashboard' %}"{% if my_work_active %} aria-current="page"{% endif %}>My work</a>
-      {% if records_home_url %}
-      <a class="nav-item{% if records_active %} on{% endif %}"
-         href="{{ records_home_url }}"{% if records_active %} aria-current="page"{% endif %}>Records</a>
+      {% if can_receive %}
+        <a class="nav-item{% if request.resolver_match.namespace == 'receiving' %} on{% endif %}"
+           href="{% url 'receiving:home' %}">Receiving</a>
+        <a class="nav-item{% if request.resolver_match.namespace == 'inventory' %} on{% endif %}"
+           href="{% url 'inventory:home' %}">Inventory</a>
       {% endif %}
-      {% if can_view_exceptions or can_view_sap or can_manage_decisions or can_view_audit %}
-      <a class="nav-item{% if operations_active %} on{% endif %}"
-         href="{% url 'operations_home' %}"{% if operations_active %} aria-current="page"{% endif %}>Operations</a>
-      {% endif %}
+      <a class="nav-item{% if request.resolver_match.namespace == 'correspondence' %} on{% endif %}"
+         href="{% url 'correspondence:index' %}">Correspondence</a>
+      {% if request.user.is_staff or request.user.is_superuser %}
+        <a class="nav-item{% if request.resolver_match.namespace == 'audit' %} on{% endif %}"
+           href="{% url 'audit:list' %}">Audit trail</a>
+        <a class="nav-item" href="/admin/">Administration</a>
       {% endif %}
     </nav>
 
@@ -36,13 +41,13 @@
         <span class="avatar">{{ user.get_username|slice:":2"|upper }}</span>
         <span class="who">
           <b>{{ user.get_username }}</b>
-          <span>{{ role.label|default:"Account" }}</span>
+          <span>{{ profile.department|default:"Account" }}</span>
         </span>
         <span class="user-menu-caret" aria-hidden="true"></span>
       </summary>
       <div class="user-menu-panel">
-        <a class="nav-item{% if settings_active %} on{% endif %}" href="{% url 'settings' %}">Settings</a>
-        <form method="post" action="{% url 'logout' %}">
+        <a class="nav-item" href="{% url 'identity:profile' %}">Profile</a>
+        <form method="post" action="{% url 'identity:logout' %}">
           {% csrf_token %}
           <button class="nav-item" type="submit">Sign out</button>
         </form>

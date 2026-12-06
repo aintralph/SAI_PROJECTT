@@ -1,0 +1,12 @@
+from django.urls import path
+
+from . import views
+
+app_name = "receiving"
+
+urlpatterns = [
+    path("", views.receiving_home, name="home"),
+    path("new/<uuid:public_id>/", views.delivery_create, name="create"),
+    path("<uuid:public_id>/inspect/", views.delivery_inspect, name="inspect"),
+    path("<uuid:public_id>/", views.delivery_detail, name="detail"),
+]

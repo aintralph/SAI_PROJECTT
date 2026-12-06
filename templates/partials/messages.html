@@ -1,30 +1,7 @@
 {% if messages %}
-  {% for message in messages %}
-    {% if "error" in message.tags %}
-    <dialog class="dialog feedback-dialog" id="feedback-{{ forloop.counter }}" data-auto-open aria-labelledby="feedback-title-{{ forloop.counter }}">
-      <div class="feedback-head">
-        <span class="feedback-icon feedback-icon-error" aria-hidden="true">!</span>
-        <div>
-          <h2 id="feedback-title-{{ forloop.counter }}">Action failed</h2>
-          <p class="feedback-message">{{ message }}</p>
-        </div>
-      </div>
-      <div class="feedback-actions">
-        <button class="btn btn-primary" type="button" data-dialog-close>Close</button>
-      </div>
-    </dialog>
-    {% endif %}
-  {% endfor %}
-
-  <div class="toast-stack" aria-live="polite" aria-atomic="true">
+  <div class="content" style="padding-bottom:0">
     {% for message in messages %}
-      {% if "error" not in message.tags %}
-      <div class="toast toast-{{ message.tags|default:'info' }}" data-toast>
-        <span class="toast-icon" aria-hidden="true">{% if "success" in message.tags %}✓{% elif "warning" in message.tags %}!{% else %}i{% endif %}</span>
-        <span class="toast-body">{{ message }}</span>
-        <button class="toast-close" type="button" data-toast-close aria-label="Dismiss">×</button>
-      </div>
-      {% endif %}
+      <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
     {% endfor %}
   </div>
 {% endif %}

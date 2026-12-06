@@ -1,0 +1,1 @@
+id,created_at,updated_at,mode,provider,model_name,prompt_hash,context_hash,context,output_text,output_json,status,error,tokens_in,tokens_out,latency_ms,cost,tenant_id,correspondence_id

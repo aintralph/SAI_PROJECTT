@@ -1,0 +1,5 @@
+id,code,name,is_active
+1,email,Email,t
+2,sms,SMS,t
+3,push,Push notification,t
+4,in_app,In-app,t

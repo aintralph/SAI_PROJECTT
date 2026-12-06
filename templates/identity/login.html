@@ -1,0 +1,39 @@
+{% load static %}
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | SAI Platform</title>
+  <link rel="stylesheet" href="{% static 'css/main.css' %}">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+<main class="auth-shell">
+  <section class="panel auth-card">
+    <div class="panel-head"><h1>SAI Platform</h1></div>
+    <div class="panel-body">
+      <p class="hint">Sign in with your authorized account.</p>
+      {% if form.errors %}
+        <div class="alert alert-error">The username or password is incorrect.</div>
+      {% endif %}
+      <form method="post" class="form">
+        {% csrf_token %}
+        <div class="field">
+          <label for="{{ form.username.id_for_label }}">Username</label>
+          {{ form.username }}
+        </div>
+        <div class="field">
+          <label for="{{ form.password.id_for_label }}">Password</label>
+          {{ form.password }}
+        </div>
+        <input type="hidden" name="next" value="{{ next }}">
+        <button class="btn" type="submit">Sign in</button>
+      </form>
+      <p class="note">Need access? Contact your System Administrator.</p>
+    </div>
+  </section>
+</main>
+<script defer src="{% static 'js/app.js' %}"></script>
+</body>
+</html>

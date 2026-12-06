@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Stock request | SAI Platform{% endblock %}
+{% block crumb %}Inventory / Stock request{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Stockroom request</h1><p>Create a replenishment request. Urgent requests bypass approvals and go directly to Purchasing.</p></div>
+</div>
+<form method="post" class="stack">
+  {% csrf_token %}
+  <section class="panel">
+    <div class="panel-head"><h2>Request details</h2></div>
+    <div class="panel-body">
+      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="form-grid">
+        {% for field in form %}
+          <div class="field{% if field.name == 'note' %} role-field{% endif %}">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}<p class="hint">{{ field.help_text }}</p>{% endif %}
+            {% if field.errors %}<div class="err">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  <div class="form-actions">
+    <button class="btn" type="submit">Submit request</button>
+    <a class="btn btn-ghost" href="{% url 'inventory:home' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

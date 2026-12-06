@@ -1,0 +1,212 @@
+"""Sourcing state changes: RFQ, quotation capture, and award."""
+
+from datetime import datetime, time
+from decimal import Decimal, InvalidOperation
+import logging
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from apps.audit.services import record_event
+from apps.workflow.services import create_task
+from common.permissions import has_any_role
+
+from .models import Award, Quotation, QuotationLine, RFQ
+
+logger = logging.getLogger(__name__)
+
+PROCUREMENT_ROLES = {
+    "procurement-specialist",
+    "procurement-site-lead",
+    "procurement-strategic-lead",
+    "system-administrator",
+}
+
+
+def require_procurement(actor):
+    if not (
+        has_any_role(actor, PROCUREMENT_ROLES)
+        or getattr(actor, "is_staff", False)
+        or getattr(actor, "is_superuser", False)
+    ):
+        raise ValidationError("Procurement access is required.")
+
+
+@transaction.atomic
+def create_rfq(*, actor, requisition, due_at=None, notes=""):
+    require_procurement(actor)
+    if requisition.status not in {
+        requisition.Status.APPROVED,
+        requisition.Status.SOURCING,
+    }:
+        raise ValidationError("Only an approved requisition can be sourced.")
+    if RFQ.objects.filter(
+        requisition=requisition,
+        status__in=[
+            RFQ.Status.DRAFT,
+            RFQ.Status.ISSUED,
+            RFQ.Status.QUOTES_RECEIVED,
+        ],
+    ).exists():
+        raise ValidationError("An active RFQ already exists for this requisition.")
+
+    rfq = RFQ.objects.create(
+        tenant=requisition.tenant,
+        requisition=requisition,
+        buyer=actor,
+        status=RFQ.Status.ISSUED,
+        issued_at=timezone.now(),
+        due_at=due_at,
+        notes=notes,
+        created_by=actor,
+    )
+    requisition.status = requisition.Status.SOURCING
+    requisition.save(update_fields=["status", "updated_at"])
+    create_task(
+        tenant=requisition.tenant,
+        entity_type="rfq",
+        entity_id=rfq.id,
+        task_type="collect_quotations",
+        title=f"Collect quotations for {rfq.reference}",
+        role_name="procurement-specialist",
+        due_at=(
+            timezone.make_aware(datetime.combine(due_at, time.max))
+            if due_at
+            else None
+        ),
+        payload={"reference": rfq.reference, "public_id": str(rfq.public_id)},
+    )
+    record_event(
+        actor=actor,
+        tenant=requisition.tenant,
+        action="rfq.created",
+        entity_type="rfq",
+        entity_id=rfq.reference,
+        summary=f"RFQ issued for {requisition.reference}",
+        after={"requisition": requisition.reference, "due_at": str(due_at or "")},
+    )
+    return rfq
+
+
+@transaction.atomic
+def record_quotation(
+    *,
+    actor,
+    rfq,
+    supplier,
+    reference,
+    currency="PHP",
+    valid_until=None,
+    notes="",
+    line_data=None,
+):
+    require_procurement(actor)
+    if not rfq.is_open:
+        raise ValidationError("This RFQ is not accepting quotations.")
+    if supplier.tenant_id != rfq.tenant_id:
+        raise ValidationError("The supplier does not belong to this tenant.")
+    line_data = line_data or {}
+    requisition_lines = list(
+        rfq.requisition.lines.select_related("material").all()
+    )
+    if not requisition_lines:
+        raise ValidationError("The requisition has no lines to quote.")
+    if Quotation.objects.filter(
+        rfq=rfq, supplier=supplier, reference=reference
+    ).exists():
+        raise ValidationError("This supplier quotation reference already exists.")
+
+    quotation = Quotation.objects.create(
+        tenant=rfq.tenant,
+        rfq=rfq,
+        supplier=supplier,
+        reference=reference,
+        currency=currency,
+        valid_until=valid_until,
+        notes=notes,
+        created_by=actor,
+    )
+    total = Decimal("0")
+    for line in requisition_lines:
+        data = line_data.get(line.id, {})
+        try:
+            unit_price = Decimal(str(data.get("unit_price") or "0"))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValidationError("Enter a valid unit price for every line.") from exc
+        if unit_price < 0:
+            raise ValidationError("Unit prices cannot be negative.")
+        quantity = line.quantity
+        QuotationLine.objects.create(
+            quotation=quotation,
+            requisition_line=line,
+            quantity=quantity,
+            unit_price=unit_price,
+            lead_time_days=int(data.get("lead_time_days") or 0),
+            warranty=str(data.get("warranty") or "")[:160],
+            is_compliant=bool(data.get("is_compliant", True)),
+            notes=str(data.get("notes") or "")[:255],
+        )
+        total += quantity * unit_price
+    quotation.total_amount = total
+    quotation.save(update_fields=["total_amount", "updated_at"])
+    rfq.status = RFQ.Status.QUOTES_RECEIVED
+    rfq.save(update_fields=["status", "updated_at"])
+    record_event(
+        actor=actor,
+        tenant=rfq.tenant,
+        action="quotation.recorded",
+        entity_type="quotation",
+        entity_id=quotation.reference,
+        summary=f"Quotation recorded for {rfq.reference}",
+        after={
+            "supplier_id": supplier.id,
+            "total_amount": str(total),
+            "currency": currency,
+        },
+    )
+    return quotation
+
+
+@transaction.atomic
+def award_quotation(*, actor, rfq, quotation, rationale=""):
+    require_procurement(actor)
+    if quotation.rfq_id != rfq.id:
+        raise ValidationError("The quotation does not belong to this RFQ.")
+    if rfq.status not in {RFQ.Status.QUOTES_RECEIVED, RFQ.Status.ISSUED}:
+        raise ValidationError("This RFQ cannot be awarded in its current state.")
+    if hasattr(rfq, "award"):
+        raise ValidationError("This RFQ has already been awarded.")
+
+    award = Award.objects.create(
+        tenant=rfq.tenant,
+        rfq=rfq,
+        quotation=quotation,
+        awarded_by=actor,
+        rationale=rationale,
+        status=Award.Status.AWARDED,
+    )
+    quotation.status = Quotation.Status.SELECTED
+    quotation.save(update_fields=["status", "updated_at"])
+    Quotation.objects.filter(rfq=rfq).exclude(pk=quotation.pk).update(
+        status=Quotation.Status.REJECTED
+    )
+    rfq.status = RFQ.Status.AWARDED
+    rfq.save(update_fields=["status", "updated_at"])
+    record_event(
+        actor=actor,
+        tenant=rfq.tenant,
+        action="rfq.awarded",
+        entity_type="rfq",
+        entity_id=rfq.reference,
+        summary=f"Awarded {rfq.reference} to {quotation.supplier}",
+        after={
+            "quotation": quotation.reference,
+            "total_amount": str(quotation.total_amount),
+        },
+    )
+
+    from apps.purchasing.services import create_po_from_award
+
+    po = create_po_from_award(actor=actor, award=award)
+    return award, po

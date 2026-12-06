@@ -1,8 +1,0 @@
-{% with current=tab %}
-<nav class="workspace-tabs" aria-label="Settings views">
-  <a class="workspace-tab{% if current == 'profile' %} on{% endif %}" href="{% url 'settings' %}?tab=profile"{% if current == 'profile' %} aria-current="page"{% endif %}>Profile</a>
-  <a class="workspace-tab{% if current == 'access' %} on{% endif %}" href="{% url 'settings' %}?tab=access"{% if current == 'access' %} aria-current="page"{% endif %}>Access &amp; roles</a>
-  <a class="workspace-tab{% if current == 'security' %} on{% endif %}" href="{% url 'settings' %}?tab=security"{% if current == 'security' %} aria-current="page"{% endif %}>Security</a>
-  <a class="workspace-tab{% if current == 'appearance' %} on{% endif %}" href="{% url 'settings' %}?tab=appearance"{% if current == 'appearance' %} aria-current="page"{% endif %}>Appearance</a>
-</nav>
-{% endwith %}

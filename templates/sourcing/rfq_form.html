@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}New RFQ | SAI Platform{% endblock %}
+{% block crumb %}Sourcing / New RFQ{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>New RFQ</h1><p>Choose an approved requisition and issue an RFQ to the market.</p></div>
+</div>
+<form method="post" class="stack">
+  {% csrf_token %}
+  <section class="panel">
+    <div class="panel-head"><h2>RFQ details</h2></div>
+    <div class="panel-body">
+      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="form-grid">
+        {% for field in form %}
+          <div class="field{% if field.name == 'notes' %} role-field{% endif %}">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.errors %}<div class="err">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  <div class="form-actions">
+    <button class="btn" type="submit">Issue RFQ</button>
+    <a class="btn btn-ghost" href="{% url 'sourcing:home' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

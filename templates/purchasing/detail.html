@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}{{ po.reference }} | Purchasing{% endblock %}
+{% block crumb %}Purchasing / {{ po.reference }}{% endblock %}
+{% block topbar_actions %}
+  {% if po.status == "sent" or po.status == "confirmed" or po.status == "partially_received" %}
+    <a class="btn" href="{% url 'receiving:create' po.public_id %}">Receive delivery</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ po.reference }}</h1>
+    <p>{{ po.supplier.name }} · {{ po.requisition.reference }} · {{ po.get_status_display }}</p>
+  </div>
+  <div class="actions"><span class="badge badge-neutral">{{ po.get_status_display }}</span></div>
+</div>
+
+<div class="cols">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Lines</h2><span class="count">{{ po.lines.count }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>#</th><th>Item</th><th>Quantity</th><th>Unit price</th><th>Line total</th></tr></thead>
+          <tbody>
+            {% for line in po.lines.all %}
+              <tr>
+                <td>{{ line.line_no }}</td>
+                <td>{{ line.description }}</td>
+                <td>{{ line.quantity }} {{ line.unit }}</td>
+                <td>{{ po.currency }} {{ line.unit_price }}</td>
+                <td>{{ po.currency }} {{ line.line_total }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot><tr><th colspan="4">Total</th><th>{{ po.currency }} {{ po.total }}</th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel mt">
+      <div class="panel-head"><h2>Approvals</h2></div>
+      <div class="panel-body">
+        <ul class="timeline">
+          {% for approval in po.approvals.all %}
+            <li>
+              <b>Step {{ approval.step }} · {{ approval.role_name }}</b>
+              <span class="badge badge-neutral">{{ approval.get_status_display }}</span>
+              {% if approval.approver %}<span class="muted"> · {{ approval.approver.get_username }}</span>{% endif %}
+              {% if approval.note %}<p class="small">{{ approval.note }}</p>{% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Details</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Requisition</dt><dd><a href="{{ po.requisition.get_absolute_url }}">{{ po.requisition.reference }}</a></dd>
+          <dt>Supplier</dt><dd>{{ po.supplier.name }}</dd>
+          <dt>Total</dt><dd>{{ po.currency }} {{ po.total }}</dd>
+          <dt>Created</dt><dd>{{ po.created_at|date:"Y-m-d H:i" }}</dd>
+          <dt>Approved</dt><dd>{{ po.approved_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+          <dt>Sent</dt><dd>{{ po.sent_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="panel mt">
+      <div class="panel-head"><h2>Actions</h2></div>
+      <div class="panel-body stack-sm">
+        {% if can_approve %}
+          <form method="post" action="{% url 'purchasing:action' po.public_id %}" class="stack-sm">
+            {% csrf_token %}
+            <div class="field">
+              <label for="note">Decision note</label>
+              <textarea class="input" id="note" name="note" rows="3" placeholder="Required for rejection"></textarea>
+            </div>
+            <div class="button-row">
+              <button class="btn" name="action" value="approve" type="submit">Approve</button>
+              <button class="btn btn-danger" name="action" value="reject" type="submit">Reject</button>
+            </div>
+          </form>
+        {% elif can_send %}
+          <form method="post" action="{% url 'purchasing:action' po.public_id %}">
+            {% csrf_token %}
+            <button class="btn" name="action" value="send" type="submit">Send to supplier</button>
+          </form>
+        {% elif can_acknowledge %}
+          <form method="post" action="{% url 'purchasing:action' po.public_id %}" class="stack-sm">
+            {% csrf_token %}
+            <div class="field">
+              <label for="note">Acknowledgement note</label>
+              <textarea class="input" id="note" name="note" rows="2" placeholder="Supplier acknowledgement reference or note"></textarea>
+            </div>
+            <button class="btn" name="action" value="acknowledge" type="submit">Record supplier acknowledgement</button>
+          </form>
+        {% else %}
+          <p class="muted small">No actions are available for your role at this stage.</p>
+        {% endif %}
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}

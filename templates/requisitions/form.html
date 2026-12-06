@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}New requisition | SAI Platform{% endblock %}
+{% block crumb %}Requisitions / New{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>New requisition</h1><p>Add standard catalog items or describe non-standard items. Each line has its own material type.</p></div>
+</div>
+
+<form method="post" class="stack">
+  {% csrf_token %}
+  <section class="panel">
+    <div class="panel-head"><h2>Request details</h2></div>
+    <div class="panel-body">
+      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="form-grid">
+        {% for field in form %}
+          <div class="field{% if field.name == 'justification' %} role-field{% endif %}">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}<p class="hint">{{ field.help_text }}</p>{% endif %}
+            {% if field.errors %}<div class="err">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Lines</h2>
+      <span class="count">At least one line is required</span>
+    </div>
+    <div class="panel-body">
+      {{ formset.management_form }}
+      {% if formset.non_form_errors %}<div class="alert alert-error">{{ formset.non_form_errors }}</div>{% endif %}
+      <div class="line-list">
+        {% for item_form in formset %}
+          <div class="line-card" data-line-form>
+            <div class="line-head">
+              <span class="line-number">Line {{ forloop.counter }}</span>
+              <div class="line-type">
+                <label for="{{ item_form.item_type.id_for_label }}">Material type</label>
+                {{ item_form.item_type }}
+              </div>
+              <label class="line-remove">{{ item_form.DELETE }} Remove</label>
+            </div>
+            {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
+            {% if item_form.item_type.errors %}<div class="err">{{ item_form.item_type.errors }}</div>{% endif %}
+            <div class="form-grid">
+              <div class="field" data-standard-field>
+                <label for="{{ item_form.material.id_for_label }}">Standard material</label>
+                {{ item_form.material }}
+                {% if item_form.material.errors %}<div class="err">{{ item_form.material.errors }}</div>{% endif %}
+                <p class="hint">The material supplies the code, description, and unit.</p>
+              </div>
+              <div class="field role-field" data-non-standard-field>
+                <label for="{{ item_form.description.id_for_label }}">Material description</label>
+                {{ item_form.description }}
+                {% if item_form.description.errors %}<div class="err">{{ item_form.description.errors }}</div>{% endif %}
+              </div>
+              <div class="field" data-non-standard-field>
+                <label for="{{ item_form.unit.id_for_label }}">Unit of measure</label>
+                {{ item_form.unit }}
+                {% if item_form.unit.errors %}<div class="err">{{ item_form.unit.errors }}</div>{% endif %}
+              </div>
+              <div class="field">
+                <label for="{{ item_form.quantity.id_for_label }}">Quantity</label>
+                {{ item_form.quantity }}
+                {% if item_form.quantity.errors %}<div class="err">{{ item_form.quantity.errors }}</div>{% endif %}
+              </div>
+              <div class="field">
+                <label for="{{ item_form.estimated_unit_price.id_for_label }}">Estimated unit price</label>
+                {{ item_form.estimated_unit_price }}
+                {% if item_form.estimated_unit_price.errors %}<div class="err">{{ item_form.estimated_unit_price.errors }}</div>{% endif %}
+              </div>
+              <div class="field role-field">
+                <label for="{{ item_form.specification.id_for_label }}">Specification</label>
+                {{ item_form.specification }}
+                {% if item_form.specification.errors %}<div class="err">{{ item_form.specification.errors }}</div>{% endif %}
+              </div>
+            </div>
+            <p class="hint" data-non-standard-note>No catalog material is selected. A linked non-standard material record will be created for traceability.</p>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <div class="form-actions">
+    <button class="btn" type="submit">Save draft</button>
+    <a class="btn btn-ghost" href="{% url 'requisitions:list' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
+{% block page_js %}
+  {% load static %}
+  <script defer src="{% static 'js/requisition-lines.js' %}"></script>
+{% endblock %}

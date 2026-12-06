@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Inventory | SAI Platform{% endblock %}
+{% block crumb %}Inventory{% endblock %}
+{% block topbar_actions %}
+  {% if can_request_stock %}
+    <a class="btn" href="{% url 'inventory:stock_request' %}">Stock request</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Inventory</h1><p>Balances and stock movements across warehouses.</p></div>
+</div>
+<section class="panel">
+  <div class="panel-head">
+    <h2>Balances</h2>
+    <form class="inline" method="get">
+      <input class="input" type="search" name="q" value="{{ query }}" placeholder="Search material or warehouse">
+      <button class="btn btn-ghost" type="submit">Search</button>
+    </form>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Material</th><th>Warehouse</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Last movement</th></tr></thead>
+      <tbody>
+        {% for balance in balances %}
+          <tr>
+            <td>{{ balance.material.code }} · {{ balance.material.name }}</td>
+            <td>{{ balance.warehouse.name }}</td>
+            <td>{{ balance.quantity_on_hand }} {{ balance.material.unit }}</td>
+            <td>{{ balance.quantity_reserved }}</td>
+            <td>{{ balance.available }} {{ balance.material.unit }}</td>
+            <td>{{ balance.last_movement_at|date:"Y-m-d H:i"|default:"—" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6"><div class="empty"><h3>No stock balances</h3><p>Receipts will create balances automatically.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel mt">
+  <div class="panel-head"><h2>Recent movements</h2><span class="count">{{ movements|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>When</th><th>Type</th><th>Material</th><th>Warehouse</th><th>Quantity</th><th>Reference</th></tr></thead>
+      <tbody>
+        {% for movement in movements %}
+          <tr>
+            <td>{{ movement.created_at|date:"Y-m-d H:i" }}</td>
+            <td>{{ movement.get_movement_type_display }}</td>
+            <td>{{ movement.material.code }} · {{ movement.material.name }}</td>
+            <td>{{ movement.warehouse.name }}</td>
+            <td>{{ movement.quantity }} {{ movement.material.unit }}</td>
+            <td>{{ movement.reference|default:"—" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6"><div class="empty"><h3>No movements</h3><p>Receipts and issues will appear here.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

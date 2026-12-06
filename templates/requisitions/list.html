@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Requisitions | SAI Platform{% endblock %}
+{% block crumb %}Requisitions{% endblock %}
+{% block topbar_actions %}
+  <a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Requisitions</h1><p>Requests for indirect materials and line spare parts.</p></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>All requisitions</h2>
+    <form class="inline" method="get">
+      <input class="input" type="search" name="q" value="{{ query }}" placeholder="Search reference or item">
+      <select class="input" name="status">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}"{% if value == selected_status %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+    </form>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr><th>Reference</th><th>Requester</th><th>Department</th><th>Status</th><th>Urgency</th><th>Priority</th><th>Needed by</th><th>Created</th></tr>
+      </thead>
+      <tbody>
+        {% for requisition in requisitions %}
+          <tr>
+            <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
+            <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
+            <td>{{ requisition.department|default:"—" }}</td>
+            <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
+            <td>
+              {% if requisition.is_urgent %}
+                <span class="badge badge-neutral">Urgent · {{ requisition.get_urgency_source_display }}</span>
+              {% else %}
+                <span class="muted">No</span>
+              {% endif %}
+            </td>
+            <td>{{ requisition.get_priority_display }}</td>
+            <td>{{ requisition.needed_by|date:"Y-m-d"|default:"—" }}</td>
+            <td>{{ requisition.created_at|date:"Y-m-d H:i" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8"><div class="empty"><h3>No requisitions found</h3><p>Adjust the filters or create a new request.</p><a class="btn" href="{% url 'requisitions:create' %}">New requisition</a></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

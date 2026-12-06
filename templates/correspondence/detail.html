@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{{ correspondence.subject|default:"Correspondence" }} | SAI Platform{% endblock %}
+{% block crumb %}Correspondence / Detail{% endblock %}
+{% block content %}
+<div id="correspondence-app"
+     data-draft-url="{% url 'correspondence:api_draft' %}"
+     data-review-url="{% url 'correspondence:api_review' %}"
+     data-refine-url="{% url 'correspondence:api_refine' %}"
+     data-approve-url="{% url 'correspondence:api_approve' %}"
+     data-send-url="{% url 'correspondence:api_send' %}"
+     data-feedback-url="{% url 'correspondence:api_feedback' %}"
+     data-detail-url-template="{% url 'correspondence:detail' '00000000-0000-0000-0000-000000000000' %}"
+     data-correspondence-id="{{ correspondence.public_id }}"
+     data-generation-id="{{ correspondence.latest_version.ai_reviews.first.generation_id|default:'' }}">
+  <div class="page-head">
+    <div>
+      <h1>{{ correspondence.subject|default:"(no subject)" }}</h1>
+      <p>{{ correspondence.get_status_display }} · {{ correspondence.channel|title }} · {{ correspondence.created_at|date:"Y-m-d H:i" }}</p>
+    </div>
+    <div class="actions"><span class="badge badge-neutral">{{ correspondence.get_status_display }}</span></div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <section class="panel">
+        <div class="panel-head"><h2>Message</h2><span class="count">v{{ correspondence.latest_version.version_no }}</span></div>
+        <div class="panel-body">
+          <form method="post" action="{% url 'correspondence:edit' correspondence.public_id %}" class="stack-sm">
+            {% csrf_token %}
+            <div class="field">
+              <label for="subject">Subject</label>
+              <input class="input" id="subject" name="subject" value="{{ correspondence.subject }}">
+            </div>
+            <div class="field">
+              <label for="body">Body</label>
+              <textarea class="input" id="body" name="body" rows="16">{{ correspondence.body }}</textarea>
+            </div>
+            <div class="button-row">
+              <button class="btn btn-ghost" type="submit">Save edited version</button>
+            </div>
+          </form>
+          <div id="preview-issues" class="stack-sm mt"></div>
+          <div class="button-row mt">
+            <button class="btn btn-ghost" type="button" id="btn-review">Review</button>
+            <button class="btn btn-ghost" type="button" id="btn-approve">Approve</button>
+            <button class="btn" type="button" id="btn-send">Send</button>
+          </div>
+          <div class="refine-row mt">
+            <input class="input" id="refine-instruction" type="text" placeholder="Refine: shorter, more formal, add a deadline…">
+            <button class="btn btn-ghost" type="button" id="btn-refine">Refine</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel mt">
+        <div class="panel-head"><h2>Versions</h2></div>
+        <div class="panel-body">
+          <ul class="timeline">
+            {% for version in correspondence.versions.all %}
+              <li>
+                <b>v{{ version.version_no }} · {{ version.get_source_display }}</b>
+                <span class="muted"> · {{ version.created_at|date:"Y-m-d H:i" }}{% if version.created_by %} · {{ version.created_by.get_username }}{% endif %}</span>
+                <p class="small muted">{{ version.subject|default:"(no subject)" }}</p>
+              </li>
+            {% empty %}
+              <li class="muted">No versions.</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </section>
+    </div>
+
+    <aside class="stack">
+      <section class="panel">
+        <div class="panel-head"><h2>Recipients</h2></div>
+        <div class="panel-body">
+          <ul class="mini plain">
+            {% for recipient in correspondence.recipients.all %}
+              <li><span class="t"><b>{{ recipient.name|default:recipient.email }}</b><span>{{ recipient.email }} · {{ recipient.role|default:"recipient" }}</span></span></li>
+            {% empty %}
+              <li class="muted">No recipients.</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </section>
+
+      <section class="panel mt">
+        <div class="panel-head"><h2>AI review</h2></div>
+        <div class="panel-body">
+          {% with review=correspondence.latest_version.ai_reviews.first %}
+            {% if review %}
+              <p><span class="badge badge-neutral">{{ review.verdict|title }}</span></p>
+              {% if review.issues %}
+                <ul class="mini plain">
+                  {% for issue in review.issues %}
+                    <li><span class="t"><b>{{ issue.severity|title }}</b><span>{{ issue.message }}</span></span></li>
+                  {% endfor %}
+                </ul>
+              {% else %}
+                <p class="muted small">No issues found.</p>
+              {% endif %}
+            {% else %}
+              <p class="muted small">This version has not been reviewed.</p>
+            {% endif %}
+          {% endwith %}
+        </div>
+      </section>
+
+      <section class="panel mt">
+        <div class="panel-head"><h2>Activity</h2></div>
+        <div class="panel-body">
+          <ul class="timeline">
+            {% for event in correspondence.events.all %}
+              <li><b>{{ event.action }}</b><span class="muted"> · {{ event.created_at|date:"Y-m-d H:i" }}</span>{% if event.note %}<p class="small">{{ event.note }}</p>{% endif %}</li>
+            {% empty %}
+              <li class="muted">No activity.</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </section>
+    </aside>
+  </div>
+</div>
+{% endblock %}
+{% block page_js %}
+  {% load static %}
+  <script defer src="{% static 'js/correspondence.js' %}"></script>
+{% endblock %}
