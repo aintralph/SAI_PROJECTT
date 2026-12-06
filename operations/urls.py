@@ -4,12 +4,19 @@ from . import views, views_hardening
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
+    path("records/", views.records_home, name="records_home"),
+    path("operations/", views_hardening.operations_home, name="operations_home"),
     path("records/<slug:module>/new/", views.form_page, name="form_page"),
     path("sap/", views_hardening.sap_queue, name="sap_queue"),
     path(
         "sap/<int:pk>/action/",
         views_hardening.sap_posting_action,
         name="sap_posting_action",
+    ),
+    path(
+        "sap/retry-failed/",
+        views_hardening.sap_retry_failed,
+        name="sap_retry_failed",
     ),
     path("exceptions/", views_hardening.exceptions, name="exceptions"),
     path("audit/", views_hardening.audit_log, name="audit_log"),
@@ -19,6 +26,11 @@ urlpatterns = [
         "notifications/<int:pk>/read/",
         views_hardening.notification_read,
         name="notification_read",
+    ),
+    path(
+        "notifications/read-all/",
+        views_hardening.notification_mark_all,
+        name="notification_mark_all",
     ),
     path(
         "client-decisions/",
@@ -132,6 +144,11 @@ urlpatterns = [
         name="delivery_return",
     ),
     path(
+        "records/deliveries/<str:reference>/disposition/",
+        views_hardening.delivery_disposition,
+        name="delivery_disposition",
+    ),
+    path(
         "records/issues/<str:reference>/acknowledge/",
         views.issue_acknowledge,
         name="issue_acknowledge",
@@ -145,6 +162,11 @@ urlpatterns = [
         "records/issues/<str:reference>/cancel/",
         views_hardening.issue_cancel,
         name="issue_cancel",
+    ),
+    path(
+        "records/invoices/<str:reference>/correct/",
+        views_hardening.invoice_correct,
+        name="invoice_correct",
     ),
     path(
         "records/invoices/<str:reference>/reopen/",

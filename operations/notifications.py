@@ -2,6 +2,7 @@
 
 from django.contrib.auth import get_user_model
 
+from .context_processors import invalidate_unread_notification_count
 from .models import Notification
 
 
@@ -21,7 +22,7 @@ def notify(
         recipient=recipient, role=role, dedupe_key=dedupe_key
     ).exists():
         return None
-    return Notification.objects.create(
+    item = Notification.objects.create(
         recipient=recipient,
         role=role,
         title=title,
@@ -30,6 +31,9 @@ def notify(
         severity=severity,
         dedupe_key=dedupe_key,
     )
+    if recipient_id := getattr(recipient, "pk", None):
+        invalidate_unread_notification_count(recipient_id)
+    return item
 
 
 def notify_roles(role_slugs, *, title, body="", url="", severity="info", dedupe_key=""):

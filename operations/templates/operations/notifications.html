@@ -2,24 +2,54 @@
 {% load static %}
 
 {% block title %}Notifications | Sample Project{% endblock %}
-{% block page_css %}<link rel="stylesheet" href="{% static 'css/operational.css' %}">{% endblock %}
 
 {% block content %}
-<div class="page-head"><div><h1>Notifications</h1><p>Queue and exception updates assigned to you.</p></div></div>
+<div class="page-head">
+  <div>
+    <h1>Notifications</h1>
+    <p>Queue and exception updates assigned to you.</p>
+  </div>
+  <div class="actions">
+    {% if notifications_unread %}
+    <form method="post" action="{% url 'notification_mark_all' %}">
+      {% csrf_token %}
+      <button class="btn btn-ghost" type="submit">Mark all read</button>
+    </form>
+    {% endif %}
+    <a class="btn btn-ghost" href="{% url 'dashboard' %}">Back to My work</a>
+  </div>
+</div>
+
 <section class="panel">
-  <div class="panel-head"><h2>Inbox</h2></div>
+  <div class="panel-head">
+    <h2>Inbox</h2>
+    <span class="count">{{ notifications|length }}</span>
+  </div>
   <div class="panel-body">
     {% for item in notifications %}
-      <div class="panel-body" style="border-bottom:1px solid var(--line);">
-        <b>{{ item.title }}</b> <span class="status">{{ item.get_severity_display }}</span>
-        <p>{{ item.body }}</p>
-        {% if item.url %}<a class="btn btn-ghost" href="{{ item.url }}">Open</a>{% endif %}
-        {% if not item.read_at %}
-          <form method="post" action="{% url 'notification_read' item.pk %}" class="inline">{% csrf_token %}<button class="btn btn-ghost" type="submit">Mark read</button></form>
+      <article class="notification{% if not item.read_at %} is-unread{% endif %}">
+        <div class="notification-main">
+          <div class="notification-title">
+            <b>{{ item.title }}</b>
+            <span class="status"><i class="dot{% if item.severity == 'critical' %} danger{% elif item.severity == 'warning' %} warn{% endif %}"></i>{{ item.get_severity_display }}</span>
+          </div>
+          {% if item.body %}<p>{{ item.body }}</p>{% endif %}
+        </div>
+        {% if item.url %}
+          <form method="post" action="{% url 'notification_read' item.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ item.url }}">
+            <button class="btn btn-ghost" type="submit">Open</button>
+          </form>
+        {% elif not item.read_at %}
+          <form method="post" action="{% url 'notification_read' item.pk %}">
+            {% csrf_token %}
+            <button class="btn btn-ghost" type="submit">Mark read</button>
+          </form>
         {% endif %}
-      </div>
+      </article>
     {% empty %}
-      <p>No notifications.</p>
+      <p class="muted">No notifications.</p>
     {% endfor %}
   </div>
 </section>

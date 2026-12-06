@@ -6,6 +6,7 @@
         {% for column in columns %}
           <th scope="col"{% if column.kind == "number" %} class="r"{% endif %}>{{ column.label }}</th>
         {% endfor %}
+        <th scope="col"><span class="visually-hidden">Actions</span></th>
       </tr>
     </thead>
     <tbody>
@@ -26,11 +27,20 @@
               {% endif %}
             </td>
           {% endfor %}
+          <td class="r">
+            {% if module.key and row.0.value %}
+              <a class="btn btn-ghost" href="{% url 'need_detail' module.key row.0.value %}" aria-label="Open {{ row.0.value }}">Open</a>
+            {% endif %}
+          </td>
         </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 {% else %}
-  {% include "operations/partials/empty_state.html" %}
+  {% if can_create and new_url %}
+    {% include "operations/partials/empty_state.html" with action_label=new_label action_url=new_url %}
+  {% else %}
+    {% include "operations/partials/empty_state.html" %}
+  {% endif %}
 {% endif %}

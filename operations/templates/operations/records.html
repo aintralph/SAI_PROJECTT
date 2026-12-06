@@ -7,30 +7,26 @@
   <div>
     <h1>{{ module.label }}</h1>
     <p>{{ record_count }} record{{ record_count|pluralize }}</p>
-    <p>Data source: {{ data_source }}</p>
-    <p>Access: {{ module.access }}</p>
   </div>
+  {% if can_create %}
   <div class="actions">
-    {% if can_create %}
-      <a class="btn btn-primary" href="{{ new_url }}">New record</a>
-    {% endif %}
-    <a class="btn btn-ghost" href="{% url 'dashboard' %}">Dashboard</a>
+    <a class="btn btn-primary" href="{{ new_url }}">{{ new_label }}</a>
   </div>
+  {% endif %}
 </div>
+
+{% include "operations/partials/records_tabs.html" %}
 
 <section class="panel">
   <div class="panel-head">
-    <h2>{{ module.label }}</h2>
-    <span class="count">{{ record_count }}</span>
-  </div>
-  <div class="panel-body">
     <form method="get" class="filter-bar" role="search">
-      <label>Search
-        <input class="input" type="search" name="q" value="{{ query }}" placeholder="reference, material, supplier">
-      </label>
-      <button class="btn btn-primary" type="submit">Search</button>
+      <label class="visually-hidden" for="records-search">Search {{ module.label }}</label>
+      <input class="input" id="records-search" type="search" name="q" value="{{ query }}" placeholder="Search reference, material, supplier">
+      <button class="btn" type="submit">Search</button>
       {% if query %}<a class="btn btn-ghost" href="{{ module.url }}">Clear</a>{% endif %}
     </form>
+  </div>
+  <div class="panel-body">
     {% include "operations/partials/records_table.html" %}
     {% include "operations/partials/pagination.html" with page_obj=page_obj %}
   </div>

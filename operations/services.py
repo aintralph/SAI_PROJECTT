@@ -19,6 +19,7 @@ from django.db import OperationalError, connection, transaction
 from django.db.models import F, Q, Sum
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 
 
 from .audit import record_audit
@@ -53,7 +54,7 @@ from .models import (
     StockReservation,
     Supplier,
 )
-from .policies import has_all_capabilities
+from .policies import has_all_capabilities, has_capability
 from .notifications import notify_roles
 from .units import quantity_precision_error
 
@@ -131,6 +132,24 @@ def _required(value, message):
     return value
 
 
+def _active_requests_for_need(need):
+    return PurchaseRequest.objects.filter(material_need=need).exclude(
+        status__in=[
+            PurchaseRequest.Status.CANCELLED,
+            PurchaseRequest.Status.SUPERSEDED,
+        ]
+    )
+
+
+def _active_orders_for_need(need):
+    return PurchaseOrder.objects.filter(purchase_request__material_need=need).exclude(
+        status__in=[
+            PurchaseOrder.Status.CANCELLED,
+            PurchaseOrder.Status.SUPERSEDED,
+        ]
+    )
+
+
 # ---------------------------------------------------------------------------
 # Material needs
 # ---------------------------------------------------------------------------
@@ -154,8 +173,12 @@ def create_material_need(
     supersedes=None,
 ):
     _require(actor, "create_need")
+    if isinstance(needed_by, str):
+        needed_by = parse_date(needed_by)
     if needed_by is None:
         raise WorkflowError("A required-by date is required.")
+    if needed_by < timezone.localdate():
+        raise WorkflowError("The required-by date cannot be in the past.")
     area = _required(area, "Area / machine is required.")
     purpose = _required(purpose, "Purpose is required.")
     quantity = _quantity(quantity)
@@ -252,13 +275,13 @@ def create_purchase_request(
     if need.status != MaterialNeed.Status.OPEN:
         raise WorkflowError("Only an open material need can be prepared into a request.")
 
-    active_request = (
-        PurchaseRequest.objects.filter(material_need=need)
-        .exclude(status__in=[PurchaseRequest.Status.SUPERSEDED, PurchaseRequest.Status.CANCELLED])
-        .first()
-    )
+    active_request = _active_requests_for_need(need).first()
     if active_request is not None:
         raise WorkflowError("An active purchase request already exists for this need.")
+    if _active_orders_for_need(need).exists():
+        raise WorkflowError(
+            "An active purchase order already exists for this need. Cancel or close it first."
+        )
 
     if revision_of is not None:
         revision_number = (revision_of.revision_number or 1) + 1
@@ -291,6 +314,14 @@ def create_purchase_request(
         object_id=purchase_request.pk,
         details=f"linked_need={need.reference}; need_status={need.status}",
     )
+    notify_roles(
+        ["odm"],
+        title=f"Request {purchase_request.reference} awaits your decision",
+        body=f"Raised from {need.reference}.",
+        url=reverse("need_detail", args=["requests", purchase_request.reference]),
+        severity="warning",
+        dedupe_key=f"pr-pending:{purchase_request.pk}",
+    )
     return purchase_request
 
 
@@ -302,6 +333,8 @@ def decide_purchase_request(actor, *, purchase_request, decision, notes=""):
     )
     if purchase_request.status != PurchaseRequest.Status.PENDING_ODM:
         raise WorkflowError("This request is not awaiting an ODM decision.")
+    if purchase_request.created_by_id == actor.id:
+        raise WorkflowError("A requester cannot decide their own purchase request.")
 
     allowed = {
         PurchaseRequest.Status.APPROVED,
@@ -360,6 +393,17 @@ def decide_purchase_request(actor, *, purchase_request, decision, notes=""):
         object_type="PurchaseRequest",
         object_id=purchase_request.pk,
         details=(notes or "").strip(),
+    )
+    notify_roles(
+        ["pr-creator", "enduser-maintenance-lead"],
+        title=f"Request {purchase_request.reference} {purchase_request.get_status_display().lower()}",
+        body=f"Decision by {actor.get_username()}." + (f" {notes}" if notes else ""),
+        url=reverse("need_detail", args=["requests", purchase_request.reference]),
+        severity="warning" if decision in {
+            PurchaseRequest.Status.RETURNED,
+            PurchaseRequest.Status.REJECTED,
+        } else "info",
+        dedupe_key=f"pr-decision:{purchase_request.pk}:{decision}",
     )
     return purchase_request
 
@@ -423,15 +467,16 @@ def cancel_purchase_request(actor, *, purchase_request, reason):
         PurchaseRequest.Status.SUPERSEDED,
     }:
         raise WorkflowError("This request is already closed.")
-    if PurchaseOrder.objects.filter(
-        purchase_request=purchase_request,
+    if PurchaseOrder.objects.filter(purchase_request=purchase_request).exclude(
         status__in=[
-            PurchaseOrder.Status.APPROVED,
-            PurchaseOrder.Status.PARTIALLY_DELIVERED,
-            PurchaseOrder.Status.DELIVERED,
-        ],
+            PurchaseOrder.Status.CANCELLED,
+            PurchaseOrder.Status.SUPERSEDED,
+        ]
     ).exists():
-        raise WorkflowError("A request with a live or delivered order cannot be cancelled.")
+        raise WorkflowError(
+            "A request with an active or delivered order cannot be cancelled. "
+            "Cancel or close the order first."
+        )
     reason = _required(reason, "A cancellation reason is required.")
     old_status = purchase_request.status
     purchase_request.status = PurchaseRequest.Status.CANCELLED
@@ -482,6 +527,8 @@ def create_quotation(
     supplier,
     unit_price,
     total_amount,
+    currency="USD",
+    valid_until=None,
     lead_time_days=None,
     payment_terms="",
     warranty="",
@@ -505,6 +552,8 @@ def create_quotation(
         supplier=supplier,
         unit_price=unit_price,
         total_amount=total_amount,
+        currency=(currency or "USD").upper(),
+        valid_until=valid_until,
         lead_time_days=lead_time_days,
         payment_terms=(payment_terms or "").strip(),
         warranty=(warranty or "").strip(),
@@ -541,6 +590,19 @@ def select_quotation(actor, *, quotation, notes=""):
     siblings = Quotation.objects.select_for_update().filter(
         purchase_request=purchase_request
     )
+    if quotation.valid_until and quotation.valid_until < timezone.localdate():
+        raise WorkflowError("An expired quotation cannot be selected.")
+    notes = (notes or "").strip()
+    lowest = siblings.order_by("total_amount", "created_at").first()
+    if (
+        lowest is not None
+        and lowest.pk != quotation.pk
+        and quotation.total_amount > lowest.total_amount
+        and not notes
+    ):
+        raise WorkflowError(
+            "Explain why a higher-priced quotation is being selected."
+        )
     siblings.exclude(pk=quotation.pk).update(
         is_selected=False,
         selected_by=None,
@@ -608,6 +670,18 @@ def create_purchase_order(
         raise WorkflowError("Select the winning quotation before creating the order.")
     if not quotation.supplier.is_active or quotation.supplier.is_blocked:
         raise WorkflowError("The selected supplier is not eligible for a purchase order.")
+    if quotation.valid_until and quotation.valid_until < timezone.localdate():
+        raise WorkflowError("The selected quotation has expired.")
+    sap_po_number = (sap_po_number or "").strip()
+    if (
+        revision_of is None
+        and sap_po_number
+        and PurchaseOrder.objects.filter(
+            supplier=quotation.supplier,
+            sap_po_number=sap_po_number,
+        ).exists()
+    ):
+        raise WorkflowError("That SAP purchase order number is already recorded.")
 
     amount = Decimal(
         str(total_amount if total_amount is not None else quotation.total_amount)
@@ -649,6 +723,14 @@ def create_purchase_order(
             f"amount_override={amount != quotation.total_amount}"
         ),
     )
+    notify_roles(
+        ["procurement-site-lead"],
+        title=f"Order {purchase_order.reference} awaits first review",
+        body=f"Supplier: {purchase_order.supplier}. Amount: {purchase_order.total_amount} {purchase_order.currency}.",
+        url=reverse("need_detail", args=["orders", purchase_order.reference]),
+        severity="warning",
+        dedupe_key=f"po-review:{purchase_order.pk}",
+    )
     return purchase_order
 
 
@@ -660,6 +742,8 @@ def review_purchase_order(actor, *, purchase_order, decision, notes=""):
     )
     if purchase_order.status != PurchaseOrder.Status.SITE_REVIEW:
         raise WorkflowError("This order is not awaiting first-stage review.")
+    if purchase_order.created_by_id == actor.id:
+        raise WorkflowError("The order creator cannot perform the first review.")
     if decision not in {"endorse", "return"}:
         raise WorkflowError("Unsupported first-stage review decision.")
     if decision == "return":
@@ -709,6 +793,22 @@ def review_purchase_order(actor, *, purchase_order, decision, notes=""):
         },
         details=(notes or "").strip(),
     )
+    notify_roles(
+        (
+            ["procurement-specialist"]
+            if decision == "return"
+            else ["procurement-strategic-lead"]
+        ),
+        title=(
+            f"Order {purchase_order.reference} returned for revision"
+            if decision == "return"
+            else f"Order {purchase_order.reference} awaits final approval"
+        ),
+        body=(notes or "").strip(),
+        url=reverse("need_detail", args=["orders", purchase_order.reference]),
+        severity="warning" if decision == "return" else "info",
+        dedupe_key=f"po-review-decision:{purchase_order.pk}:{decision}",
+    )
     return purchase_order
 
 
@@ -756,6 +856,10 @@ def approve_purchase_order(actor, *, purchase_order, decision, notes=""):
     )
     if purchase_order.status != PurchaseOrder.Status.STRATEGIC_APPROVAL:
         raise WorkflowError("This order is not awaiting final approval.")
+    if purchase_order.created_by_id == actor.id:
+        raise WorkflowError("The order creator cannot give final approval.")
+    if purchase_order.reviewed_by_id == actor.id:
+        raise WorkflowError("The first reviewer cannot also give final approval.")
     if decision not in {PurchaseOrder.Status.APPROVED, PurchaseOrder.Status.REJECTED}:
         raise WorkflowError("Unsupported final approval decision.")
     if decision == PurchaseOrder.Status.REJECTED:
@@ -789,10 +893,17 @@ def approve_purchase_order(actor, *, purchase_order, decision, notes=""):
                 quantity=purchase_order.quantity_ordered
                 or purchase_order.purchase_request.material_need.quantity,
             )
-        except WorkflowError:
-            # Reservation is best-effort at approval time; the issue path still
-            # checks available-to-promise before releasing material.
-            pass
+        except WorkflowError as error:
+            notify_roles(
+                ["procurement-specialist"],
+                title=f"Stock reservation failed for {purchase_order.reference}",
+                body=str(error),
+                url=reverse(
+                    "need_detail", args=["orders", purchase_order.reference]
+                ),
+                severity="warning",
+                dedupe_key=f"po-reservation-failed:{purchase_order.pk}",
+            )
         enqueue_sap_posting(
 
             actor,
@@ -818,6 +929,14 @@ def approve_purchase_order(actor, *, purchase_order, decision, notes=""):
         before=before,
         after={"status": decision, "approval_notes": purchase_order.approval_notes},
         details=(notes or "").strip(),
+    )
+    notify_roles(
+        ["procurement-specialist", "enduser-maintenance-lead"],
+        title=f"Order {purchase_order.reference} {purchase_order.get_status_display().lower()}",
+        body=(notes or "").strip(),
+        url=reverse("need_detail", args=["orders", purchase_order.reference]),
+        severity="info" if decision == PurchaseOrder.Status.APPROVED else "warning",
+        dedupe_key=f"po-decision:{purchase_order.pk}:{decision}",
     )
     return purchase_order
 
@@ -889,11 +1008,17 @@ def _recompute_order_delivery_status(purchase_order):
     ordered = purchase_order.quantity_ordered or purchase_order.purchase_request.material_need.quantity
     accepted = _net_accepted(purchase_order)
     old_status = purchase_order.status
-    if accepted >= ordered and ordered > 0:
+    if ordered > 0 and accepted >= ordered:
         purchase_order.status = PurchaseOrder.Status.DELIVERED
         purchase_order.delivered_at = purchase_order.delivered_at or timezone.now()
     elif accepted > 0:
         purchase_order.status = PurchaseOrder.Status.PARTIALLY_DELIVERED
+    elif old_status in {
+        PurchaseOrder.Status.DELIVERED,
+        PurchaseOrder.Status.PARTIALLY_DELIVERED,
+    }:
+        purchase_order.status = PurchaseOrder.Status.APPROVED
+        purchase_order.delivered_at = None
     purchase_order.save(update_fields=["status", "delivered_at", "updated_at"])
     return old_status
 
@@ -922,15 +1047,21 @@ def record_delivery(
     unit = need.unit or need.material.unit
     quantity = _movement_quantity(quantity_received, unit)
     ordered = purchase_order.quantity_ordered or need.quantity
-    already = sum(
-        (
-            delivery.quantity_received - delivery.quantity_returned
-            for delivery in purchase_order.deliveries.exclude(
-                status=Delivery.Status.REJECTED
+    already = Decimal("0")
+    for delivery in purchase_order.deliveries.all():
+        if delivery.status == Delivery.Status.PENDING_INSPECTION:
+            already += delivery.quantity_received
+        elif delivery.status in {
+            Delivery.Status.ACCEPTED,
+            Delivery.Status.PARTIALLY_ACCEPTED,
+            Delivery.Status.RETURNED,
+        }:
+            already += max(
+                delivery.quantity_accepted - delivery.quantity_returned,
+                Decimal("0"),
             )
-        ),
-        Decimal("0"),
-    )
+        # Fully rejected deliveries do not occupy ordered quantity, so a
+        # replacement delivery can be recorded for the rejected units.
     if already + quantity > ordered:
         raise WorkflowError(
             f"Delivery exceeds the ordered quantity of {ordered} {unit}."
@@ -963,7 +1094,13 @@ def record_delivery(
         object_id=delivery.pk,
         details=(
             f"order={purchase_order.reference}; quantity={quantity}; "
-            f"stock not posted until acceptance; gr_deferred={delivery.gr_deferred}"
+            f"stock not posted until acceptance; gr_deferred={delivery.gr_deferred}; "
+            f"dispatch_status={purchase_order.dispatch_status}"
+        ),
+        severity=(
+            "warning"
+            if purchase_order.dispatch_status not in {"sent", "acknowledged"}
+            else "info"
         ),
     )
     notify_roles(
@@ -995,6 +1132,8 @@ def accept_delivery(
     ).get(pk=delivery.pk)
     if delivery.status != Delivery.Status.PENDING_INSPECTION:
         raise WorkflowError("This delivery is not awaiting inspection.")
+    if delivery.received_by_id == actor.id:
+        raise WorkflowError("The person who recorded the delivery cannot inspect it.")
     need = delivery.purchase_order.purchase_request.material_need
     unit = need.unit or need.material.unit
     received = delivery.quantity_received
@@ -1113,6 +1252,14 @@ def accept_delivery(
         severity="info",
         dedupe_key=f"delivery-accepted:{delivery.pk}",
     )
+    notify_roles(
+        ["enduser-maintenance-lead", "pr-creator"],
+        title=f"Stock received for {delivery.purchase_order.reference}",
+        body=f"Accepted {accepted}, rejected {rejected}. The linked need is ready for issue.",
+        url=reverse("need_detail", args=["deliveries", delivery.reference]),
+        severity="info",
+        dedupe_key=f"delivery-ready:{delivery.pk}",
+    )
     return delivery
 
 
@@ -1122,6 +1269,8 @@ def reject_delivery(actor, *, delivery, reason):
     delivery = Delivery.objects.select_for_update().get(pk=delivery.pk)
     if delivery.status != Delivery.Status.PENDING_INSPECTION:
         raise WorkflowError("This delivery is not awaiting inspection.")
+    if delivery.received_by_id == actor.id:
+        raise WorkflowError("The person who recorded the delivery cannot inspect it.")
     reason = _required(reason, "A rejection reason is required.")
     delivery.status = Delivery.Status.REJECTED
     delivery.quantity_rejected = delivery.quantity_received
@@ -1252,6 +1401,46 @@ def return_delivery(actor, *, delivery, quantity, reason):
     return delivery
 
 
+@transaction.atomic
+def record_rejection_disposition(actor, *, delivery, disposition, notes=""):
+    _require(actor, "inspect_delivery")
+    delivery = Delivery.objects.select_for_update().get(pk=delivery.pk)
+    if delivery.status not in {
+        Delivery.Status.PARTIALLY_ACCEPTED,
+        Delivery.Status.REJECTED,
+    }:
+        raise WorkflowError("This delivery has no rejected quantity to disposition.")
+    if delivery.quantity_rejected <= 0:
+        raise WorkflowError("This delivery has no rejected quantity to disposition.")
+    if disposition not in Delivery.RejectionDisposition.values:
+        raise WorkflowError("Unsupported rejection disposition.")
+    delivery.rejection_disposition = disposition
+    delivery.rejection_disposition_notes = (notes or "").strip()
+    delivery.rejection_disposition_at = timezone.now()
+    delivery.rejection_disposition_by = actor
+    delivery.save(
+        update_fields=[
+            "rejection_disposition",
+            "rejection_disposition_notes",
+            "rejection_disposition_at",
+            "rejection_disposition_by",
+        ]
+    )
+    record_audit(
+        actor,
+        "deliveries",
+        delivery.reference,
+        "Rejected quantity disposition recorded",
+        event="delivery.rejection_disposition",
+        object_type="Delivery",
+        object_id=delivery.pk,
+        details=(
+            f"quantity={delivery.quantity_rejected}; disposition={disposition}; "
+            f"{delivery.rejection_disposition_notes}"
+        ),
+    )
+    return delivery
+
 
 @transaction.atomic
 def adjust_stock(actor, *, material, delta, reason, note=""):
@@ -1311,6 +1500,21 @@ def request_stock_adjustment(actor, *, material, delta, reason_code, note="", ba
         object_id=adjustment.pk,
         details=f"delta={delta}; reason={reason_code}; threshold={threshold}",
     )
+    if abs(delta) <= threshold:
+        adjustment.status = StockAdjustment.Status.APPROVED
+        adjustment.decision_notes = "Auto-approved within the configured threshold."
+        adjustment.save(update_fields=["status", "decision_notes"])
+        record_audit(
+            actor,
+            "stock",
+            material.code,
+            "Stock adjustment auto-approved",
+            event="stock.adjustment_auto_approved",
+            object_type="StockAdjustment",
+            object_id=adjustment.pk,
+            details=f"delta={delta}; threshold={threshold}",
+        )
+        adjustment = post_stock_adjustment(actor, adjustment=adjustment)
     return adjustment
 
 
@@ -1407,6 +1611,25 @@ def post_stock_adjustment(actor, *, adjustment):
 @transaction.atomic
 def record_issue(actor, *, material, quantity, department=None, material_need=None):
     _require(actor, "record_issue")
+    return _record_issue(
+        actor,
+        material=material,
+        quantity=quantity,
+        department=department,
+        material_need=material_need,
+    )
+
+
+@transaction.atomic
+def _record_issue(
+    actor,
+    *,
+    material,
+    quantity,
+    department=None,
+    material_need=None,
+    allow_over_issue=False,
+):
     material = Material.objects.select_for_update().get(pk=material.pk)
     quantity = _movement_quantity(quantity, material.unit)
     reservation = None
@@ -1422,6 +1645,20 @@ def record_issue(actor, *, material, quantity, department=None, material_need=No
             raise WorkflowError("This material need is closed.")
         if material_need.material_id != material.id:
             raise WorkflowError("The issued material does not match the linked need.")
+        if not allow_over_issue:
+            issued = sum(
+                (
+                    slip.quantity_issued
+                    for slip in material_need.issue_slips.exclude(
+                        status=IssueSlip.Status.CANCELLED
+                    )
+                ),
+                Decimal("0"),
+            )
+            if issued + quantity > material_need.quantity:
+                raise WorkflowError(
+                    "The issue exceeds the remaining quantity on the linked need."
+                )
         department = material_need.department
         reservation = (
             StockReservation.objects.select_for_update()
@@ -1437,6 +1674,19 @@ def record_issue(actor, *, material, quantity, department=None, material_need=No
             )
     elif department is None:
         raise WorkflowError("Select a requesting department or linked material need.")
+    else:
+        reserved = (
+            StockReservation.objects.filter(
+                material=material,
+                status=StockReservation.Status.ACTIVE,
+            ).aggregate(total=Sum("quantity"))["total"]
+            or Decimal("0")
+        )
+        available = material.stock_on_hand - reserved
+        if quantity > available:
+            raise WorkflowError(
+                f"Only {available} {material.unit} is available after active reservations."
+            )
 
     if material.stock_on_hand < quantity:
         raise WorkflowError(
@@ -1531,48 +1781,102 @@ def record_issue(actor, *, material, quantity, department=None, material_need=No
 
 
 @transaction.atomic
-def acknowledge_issue(actor, *, issue, decision, remark=""):
-    _require(actor, "acknowledge_issue")
+def acknowledge_issue(actor, *, issue, decision, remark="", quantity_disputed=None):
+    if not (
+        has_capability(actor, "acknowledge_issue")
+        or has_capability(actor, "manage_stock")
+        or has_capability(actor, "resolve_issue_dispute")
+    ):
+        raise WorkflowError("You do not have permission to acknowledge this issue.")
     issue = IssueSlip.objects.select_for_update().get(pk=issue.pk)
     if issue.status != IssueSlip.Status.ISSUED:
         raise WorkflowError("This issue is not awaiting acknowledgement.")
-    if not issue.material_need or issue.material_need.created_by_id != actor.id:
-        raise WorkflowError("Only the requester who raised the linked need can acknowledge it.")
+    if issue.material_need is not None:
+        need = issue.material_need
+        profile = getattr(actor, "profile", None)
+        same_department = bool(
+            profile
+            and issue.department_id
+            and profile.department_id == issue.department_id
+        )
+        allowed = need.created_by_id == actor.id or (
+            has_capability(actor, "resolve_issue_dispute") and same_department
+        )
+    else:
+        profile = getattr(actor, "profile", None)
+        same_department = bool(
+            profile
+            and issue.department_id
+            and profile.department_id == issue.department_id
+        )
+        allowed = (
+            has_capability(actor, "acknowledge_issue") and same_department
+        ) or has_capability(actor, "manage_stock") or has_capability(
+            actor, "resolve_issue_dispute"
+        )
+    if not allowed:
+        raise WorkflowError(
+            "Only the requester, their department delegate, or the stockroom can acknowledge this issue."
+        )
     if decision not in {"accept", "flag"}:
         raise WorkflowError("Unsupported acknowledgement decision.")
+    disputed_quantity = Decimal("0")
     if decision == "flag":
         remark = _required(remark, "Describe the condition issue.")
+        disputed_quantity = (
+            issue.quantity_issued
+            if quantity_disputed in (None, "")
+            else _nonnegative_quantity(quantity_disputed, issue.material.unit)
+        )
+        if disputed_quantity <= 0 or disputed_quantity > issue.quantity_issued:
+            raise WorkflowError(
+                "Disputed quantity must be greater than zero and no more than the issued quantity."
+            )
 
     old_status = issue.status
     issue.acknowledged_by = actor
     issue.acknowledged_at = timezone.now()
     issue.condition_notes = (remark or "").strip()
+    issue.quantity_disputed = disputed_quantity
     if decision == "flag":
         issue.status = IssueSlip.Status.DISPUTED
     else:
         issue.status = IssueSlip.Status.ACKNOWLEDGED
-        need = MaterialNeed.objects.select_for_update().get(pk=issue.material_need_id)
-        acknowledged = (
-            IssueSlip.objects.filter(
-                material_need=need,
-                status=IssueSlip.Status.ACKNOWLEDGED,
-            )
-            .exclude(pk=issue.pk)
-            .aggregate(total=Sum("quantity_issued"))["total"]
-            or Decimal("0")
-        ) + issue.quantity_issued
-        need.status = (
-            MaterialNeed.Status.ISSUED
-            if acknowledged >= need.quantity
-            else MaterialNeed.Status.PARTIALLY_ISSUED
-        )
-        need.save(update_fields=["status", "updated_at"])
+        if issue.material_need_id:
+            need = MaterialNeed.objects.select_for_update().get(pk=issue.material_need_id)
+            acknowledged = (
+                IssueSlip.objects.filter(
+                    material_need=need,
+                    status=IssueSlip.Status.ACKNOWLEDGED,
+                )
+                .exclude(pk=issue.pk)
+                .aggregate(total=Sum("quantity_issued"))["total"]
+                or Decimal("0")
+            ) + issue.quantity_issued
+            if acknowledged >= need.quantity:
+                need.status = MaterialNeed.Status.CLOSED
+                need.closed_by = actor
+                need.closed_at = timezone.now()
+                need.close_reason = "Auto-closed after full issue acknowledgement."
+                need.save(
+                    update_fields=[
+                        "status",
+                        "closed_by",
+                        "closed_at",
+                        "close_reason",
+                        "updated_at",
+                    ]
+                )
+            else:
+                need.status = MaterialNeed.Status.PARTIALLY_ISSUED
+                need.save(update_fields=["status", "updated_at"])
     issue.save(
         update_fields=[
             "status",
             "acknowledged_by",
             "acknowledged_at",
             "condition_notes",
+            "quantity_disputed",
         ]
     )
     record_audit(
@@ -1610,10 +1914,11 @@ def resolve_issue_dispute(actor, *, issue, resolution, notes=""):
     if resolution not in {"restocked", "replaced", "written_off", "accepted"}:
         raise WorkflowError("Unsupported dispute resolution.")
     notes = _required(notes, "Describe the resolution.")
+    resolved_quantity = issue.quantity_disputed or issue.quantity_issued
     material = Material.objects.select_for_update().get(pk=issue.material_id)
     replacement = None
     if resolution == "restocked":
-        remaining = issue.quantity_issued
+        remaining = resolved_quantity
         batched = list(
             issue.stock_movements.filter(batch__isnull=False, delta__lt=0)
             .select_related("batch")
@@ -1658,15 +1963,16 @@ def resolve_issue_dispute(actor, *, issue, resolution, notes=""):
             object_type="IssueSlip",
             object_id=issue.pk,
             severity="warning",
-            details=f"quantity={issue.quantity_issued}; {notes}",
+            details=f"quantity={resolved_quantity}; {notes}",
         )
     elif resolution == "replaced":
-        replacement = record_issue(
+        replacement = _record_issue(
             actor,
             material=material,
-            quantity=issue.quantity_issued,
+            quantity=resolved_quantity,
             department=issue.department,
             material_need=issue.material_need,
+            allow_over_issue=True,
         )
     issue.status = IssueSlip.Status.RESOLVED
     issue.resolution = resolution
@@ -1709,12 +2015,42 @@ def resolve_issue_dispute(actor, *, issue, resolution, notes=""):
 
 
 @transaction.atomic
-def cancel_issue(actor, *, issue, reason):
+def cancel_issue(actor, *, issue, reason, restore_stock=True):
     _require(actor, "cancel_issue")
-    issue = IssueSlip.objects.select_for_update().get(pk=issue.pk)
+    issue = IssueSlip.objects.select_for_update().select_related("material").get(
+        pk=issue.pk
+    )
     if issue.status not in {IssueSlip.Status.ISSUED, IssueSlip.Status.DISPUTED}:
         raise WorkflowError("This issue cannot be cancelled in its current status.")
     reason = _required(reason, "A cancellation reason is required.")
+    if restore_stock:
+        material = Material.objects.select_for_update().get(pk=issue.material_id)
+        movements = list(
+            issue.stock_movements.filter(
+                reason=StockMovement.Reason.ISSUE,
+                delta__lt=0,
+            )
+            .select_related("batch")
+            .order_by("id")
+        )
+        for movement in movements:
+            quantity = -movement.delta
+            batch = movement.batch
+            if batch is not None:
+                batch = MaterialBatch.objects.select_for_update().get(pk=batch.pk)
+                batch.quantity_on_hand += quantity
+                if batch.status == MaterialBatch.Status.DEPLETED:
+                    batch.status = MaterialBatch.Status.ACTIVE
+                batch.save(update_fields=["quantity_on_hand", "status"])
+            _move_stock(
+                actor,
+                material=material,
+                delta=quantity,
+                reason=StockMovement.Reason.RETURN,
+                note=f"Issue cancelled: {reason}",
+                issue=issue,
+                batch=batch,
+            )
     issue.status = IssueSlip.Status.CANCELLED
     issue.cancel_reason = reason
     issue.cancelled_by = actor
@@ -1824,6 +2160,73 @@ def log_invoice(
         object_type="Invoice",
         object_id=invoice.pk,
         details=f"order={purchase_order.reference}; invoice_number={invoice.invoice_number}",
+    )
+    return invoice
+
+
+@transaction.atomic
+def correct_invoice(
+    actor,
+    *,
+    invoice,
+    invoice_number,
+    amount,
+    invoice_date=None,
+    quantity_invoiced=None,
+    remarks="",
+):
+    _require(actor, "log_invoice")
+    invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
+    if invoice.status not in {Invoice.Status.RETURNED, Invoice.Status.DISPUTED}:
+        raise WorkflowError("Only a returned or disputed invoice can be corrected.")
+    invoice_number = _required(invoice_number, "Enter the supplier invoice number.")
+    if Invoice.objects.filter(
+        supplier=invoice.supplier, invoice_number=invoice_number
+    ).exclude(pk=invoice.pk).exists():
+        raise WorkflowError("That supplier invoice number is already logged.")
+    amount = Decimal(str(amount))
+    if amount < 0:
+        raise WorkflowError("The invoice amount cannot be negative.")
+    old_status = invoice.status
+    invoice.invoice_number = invoice_number
+    invoice.amount = amount
+    invoice.invoice_date = invoice_date or invoice.invoice_date
+    if quantity_invoiced is not None:
+        invoice.quantity_invoiced = Decimal(str(quantity_invoiced))
+    invoice.remarks = (remarks or "").strip()
+    invoice.status = Invoice.Status.LOGGED
+    invoice.match_status = ""
+    invoice.payment_status = "not_ready"
+    invoice.reviewed_by = None
+    invoice.reviewed_at = None
+    invoice.review_remarks = ""
+    invoice.save(
+        update_fields=[
+            "invoice_number",
+            "amount",
+            "invoice_date",
+            "quantity_invoiced",
+            "remarks",
+            "status",
+            "match_status",
+            "payment_status",
+            "reviewed_by",
+            "reviewed_at",
+            "review_remarks",
+            "updated_at",
+        ]
+    )
+    record_audit(
+        actor,
+        "invoices",
+        invoice.reference,
+        "Invoice corrected",
+        old_status=old_status,
+        new_status=Invoice.Status.LOGGED,
+        event="invoice.corrected",
+        object_type="Invoice",
+        object_id=invoice.pk,
+        details=f"invoice_number={invoice_number}; amount={amount}",
     )
     return invoice
 
@@ -1942,13 +2345,16 @@ def run_invoice_match(actor, *, invoice):
         pk=invoice.purchase_order_id
     )
     accepted = Decimal("0")
-    for delivery in order.deliveries.filter(
-        status__in=[
-            Delivery.Status.ACCEPTED,
-            Delivery.Status.PARTIALLY_ACCEPTED,
-            Delivery.Status.RETURNED,
-        ]
-    ):
+    accepted_deliveries = list(
+        order.deliveries.filter(
+            status__in=[
+                Delivery.Status.ACCEPTED,
+                Delivery.Status.PARTIALLY_ACCEPTED,
+                Delivery.Status.RETURNED,
+            ]
+        )
+    )
+    for delivery in accepted_deliveries:
         accepted += delivery.quantity_accepted - delivery.quantity_returned
     accepted = max(accepted, Decimal("0"))
     ordered = order.quantity_ordered or order.purchase_request.material_need.quantity
@@ -1956,20 +2362,44 @@ def run_invoice_match(actor, *, invoice):
         order.quotation.unit_price if order.quotation else Decimal("0")
     )
     invoiced_quantity = invoice.quantity_invoiced or ordered
+    prior_invoices = list(
+        Invoice.objects.filter(purchase_order=order)
+        .exclude(pk=invoice.pk)
+        .exclude(status=Invoice.Status.CANCELLED)
+    )
     ordered_value = ordered * unit_price
     accepted_value = accepted * unit_price
-    price_variance = invoice.amount - accepted_value
-    quantity_variance = invoiced_quantity - accepted
+    prior_quantity = sum(
+        (prior.quantity_invoiced or ordered for prior in prior_invoices),
+        Decimal("0"),
+    )
+    prior_value = sum((prior.amount for prior in prior_invoices), Decimal("0"))
+    remaining_accepted = max(accepted - prior_quantity, Decimal("0"))
+    remaining_value = max(accepted_value - prior_value, Decimal("0"))
+    price_variance = invoice.amount - remaining_value
+    quantity_variance = invoiced_quantity - remaining_accepted
     tolerance = Decimal(str(setting("INVOICE_AMOUNT_TOLERANCE")))
 
     if accepted <= 0:
         result = "no_receipt"
-    elif abs(quantity_variance) > Decimal("0.0001"):
+    elif quantity_variance > Decimal("0.0001"):
         result = "quantity_variance"
-    elif abs(price_variance) > tolerance:
+    elif price_variance > tolerance:
         result = "price_variance"
     else:
         result = "matched"
+
+    if result == "matched" and setting("SAP_MODE") == "live":
+        gr_confirmed = SapPosting.objects.filter(
+            kind=SapPosting.Kind.GR,
+            object_reference__in=[delivery.reference for delivery in accepted_deliveries],
+            status__in=[
+                SapPosting.Status.CONFIRMED,
+                SapPosting.Status.RECONCILED,
+            ],
+        ).exists()
+        if not gr_confirmed:
+            result = "no_sap_receipt"
 
     match = InvoiceMatch.objects.create(
         invoice=invoice,
@@ -1985,15 +2415,13 @@ def run_invoice_match(actor, *, invoice):
         result=result,
         evidence={
             "order": order.reference,
+            "prior_invoices": [prior.reference for prior in prior_invoices],
+            "prior_invoiced_quantity": str(prior_quantity),
+            "prior_invoiced_value": str(prior_value),
+            "remaining_accepted_quantity": str(remaining_accepted),
+            "remaining_accepted_value": str(remaining_value),
             "accepted_deliveries": [
-                delivery.reference
-                for delivery in order.deliveries.filter(
-                    status__in=[
-                        Delivery.Status.ACCEPTED,
-                        Delivery.Status.PARTIALLY_ACCEPTED,
-                        Delivery.Status.RETURNED,
-                    ]
-                )
+                delivery.reference for delivery in accepted_deliveries
             ],
         },
         computed_by=actor,
@@ -2166,6 +2594,25 @@ def record_payment(
         raise WorkflowError("Separation of duties: the payer cannot be the approver.")
     amount = _movement_quantity(amount, invoice.currency or "USD")
     reference = _required(reference, "Enter the payment reference.")
+    if Payment.objects.filter(reference=reference, status="recorded").exists():
+        raise WorkflowError("That payment reference has already been recorded.")
+    applied_credits = (
+        invoice.credit_notes.filter(status="applied").aggregate(
+            total=Sum("amount")
+        )["total"]
+        or Decimal("0")
+    )
+    paid_before = (
+        Payment.objects.filter(invoice=invoice, status="recorded").aggregate(
+            total=Sum("amount")
+        )["total"]
+        or Decimal("0")
+    )
+    remaining = max(invoice.amount - applied_credits - paid_before, Decimal("0"))
+    if amount > remaining:
+        raise WorkflowError(
+            f"Payment exceeds the remaining balance of {remaining} {invoice.currency}."
+        )
     paid_at = paid_at or timezone.now()
     payment = Payment.objects.create(
         invoice=invoice,
@@ -2183,7 +2630,7 @@ def record_payment(
         )["total"]
         or Decimal("0")
     )
-    if total_paid >= invoice.amount:
+    if total_paid + applied_credits >= invoice.amount:
         invoice.payment_status = "paid"
         invoice.paid_at = paid_at
         invoice.payment_reference = reference
@@ -2269,12 +2716,22 @@ def reverse_payment(actor, *, payment, reason):
 @transaction.atomic
 def record_credit_note(actor, *, invoice, reference, amount, reason):
     _require(actor, "review_invoice")
-    invoice = Invoice.objects.select_for_update().select_related("supplier").get(
-        pk=invoice.pk
-    )
+    invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
     amount = _movement_quantity(amount, invoice.currency or "USD")
-    if amount > invoice.amount:
-        raise WorkflowError("A credit note cannot exceed the invoice amount.")
+    existing = (
+        invoice.credit_notes.exclude(status="cancelled").aggregate(
+            total=Sum("amount")
+        )["total"]
+        or Decimal("0")
+    )
+    if existing + amount > invoice.amount:
+        raise WorkflowError(
+            "Cumulative credit notes cannot exceed the invoice amount."
+        )
+    if invoice.credit_notes.filter(
+        reference=_required(reference, "Enter the credit note reference.")
+    ).exists():
+        raise WorkflowError("That credit note reference is already recorded.")
     note = CreditNote.objects.create(
         invoice=invoice,
         supplier=invoice.supplier,
@@ -2374,7 +2831,7 @@ def revise_purchase_order(
 
 
 @transaction.atomic
-def cancel_purchase_order(actor, *, purchase_order, reason):
+def cancel_purchase_order(actor, *, purchase_order, reason, close_remaining=False):
     _require(actor, "cancel_order")
     purchase_order = PurchaseOrder.objects.select_for_update().get(
         pk=purchase_order.pk
@@ -2384,11 +2841,16 @@ def cancel_purchase_order(actor, *, purchase_order, reason):
         PurchaseOrder.Status.SUPERSEDED,
     }:
         raise WorkflowError("This order is already closed.")
-    if purchase_order.status in {
-        PurchaseOrder.Status.PARTIALLY_DELIVERED,
-        PurchaseOrder.Status.DELIVERED,
-    }:
-        raise WorkflowError("A delivered order cannot be cancelled.")
+    if purchase_order.status == PurchaseOrder.Status.DELIVERED:
+        raise WorkflowError("A fully delivered order cannot be cancelled.")
+    if purchase_order.status == PurchaseOrder.Status.PARTIALLY_DELIVERED and not close_remaining:
+        raise WorkflowError(
+            "A partially delivered order can only be closed for the remaining quantity."
+        )
+    if purchase_order.status == PurchaseOrder.Status.PARTIALLY_DELIVERED:
+        reason = _required(
+            reason, "A reason is required to close the remaining quantity."
+        )
     reason = _required(reason, "A cancellation reason is required.")
     old_status = purchase_order.status
     purchase_order.status = PurchaseOrder.Status.CANCELLED
@@ -2418,7 +2880,7 @@ def cancel_purchase_order(actor, *, purchase_order, reason):
         event="order.cancelled",
         object_type="PurchaseOrder",
         object_id=purchase_order.pk,
-        details=reason,
+        details=f"close_remaining={close_remaining}; {reason}",
     )
     return purchase_order
 
@@ -2470,6 +2932,8 @@ def record_supplier_acknowledgement(actor, *, purchase_order, reference=""):
     )
     if purchase_order.status != PurchaseOrder.Status.APPROVED:
         raise WorkflowError("Only an approved order can be acknowledged.")
+    if purchase_order.dispatch_status != "sent":
+        raise WorkflowError("Dispatch the order before recording supplier acknowledgement.")
     purchase_order.dispatch_status = "acknowledged"
     purchase_order.supplier_acknowledged_at = timezone.now()
     if (reference or "").strip():
@@ -2982,6 +3446,16 @@ def close_material_need(actor, *, material_need, reason=""):
         MaterialNeed.Status.CANCELLED,
     }:
         raise WorkflowError("This need is already closed.")
+    if need.status not in {
+        MaterialNeed.Status.ISSUED,
+        MaterialNeed.Status.PARTIALLY_ISSUED,
+    } and (
+        _active_requests_for_need(need).exists()
+        or _active_orders_for_need(need).exists()
+    ):
+        raise WorkflowError(
+            "Close or cancel the active purchase request/order before closing this need."
+        )
     old_status = need.status
     need.status = MaterialNeed.Status.CLOSED
     need.close_reason = (reason or "").strip()
@@ -3018,6 +3492,10 @@ def cancel_material_need(actor, *, material_need, reason):
         MaterialNeed.Status.CANCELLED,
     }:
         raise WorkflowError("This need is already closed.")
+    if _active_requests_for_need(need).exists() or _active_orders_for_need(need).exists():
+        raise WorkflowError(
+            "Cancel the active purchase request/order before cancelling this need."
+        )
     reason = _required(reason, "A cancellation reason is required.")
     old_status = need.status
     need.status = MaterialNeed.Status.CANCELLED
@@ -3062,6 +3540,11 @@ def reopen_material_need(actor, *, material_need, reason=""):
         MaterialNeed.Status.CANCELLED,
     }:
         raise WorkflowError("This need cannot be reopened from its current status.")
+    if _active_requests_for_need(need).exists() or _active_orders_for_need(need).exists():
+        raise WorkflowError(
+            "A need with an active purchase request/order cannot be reopened. "
+            "Create a new need instead."
+        )
     old_status = need.status
     need.status = MaterialNeed.Status.OPEN
     need.reopened_at = timezone.now()

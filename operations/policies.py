@@ -18,7 +18,11 @@ from .models import (
     PurchaseRequest,
     Quotation,
 )
-from .modules import modules_for_user, role_slugs_for_user
+from .modules import (
+    CAPABILITIES_CACHE_ATTR,
+    modules_for_user,
+    role_slugs_for_user,
+)
 
 
 MODULE_MODELS = {
@@ -77,10 +81,20 @@ def user_roles(user):
 
 
 def user_capabilities(user):
+    if not getattr(user, "is_authenticated", False):
+        return frozenset()
+    cached = getattr(user, CAPABILITIES_CACHE_ATTR, None)
+    if cached is not None:
+        return cached
     capabilities = set()
     for slug in user_roles(user):
         capabilities.update(capabilities_for(slug))
-    return frozenset(capabilities)
+    result = frozenset(capabilities)
+    try:
+        setattr(user, CAPABILITIES_CACHE_ATTR, result)
+    except AttributeError:
+        pass
+    return result
 
 
 def has_capability(user, capability):
@@ -177,12 +191,29 @@ def can_view_need(user, need):
 
 
 def can_acknowledge_issue(user, issue):
-    """Only the creator of the linked need may acknowledge or dispute it."""
+    """Requester, department delegate, or stockroom can acknowledge an issue."""
 
-    if not has_capability(user, "acknowledge_issue"):
+    if not (
+        has_capability(user, "acknowledge_issue")
+        or has_capability(user, "manage_stock")
+        or has_capability(user, "resolve_issue_dispute")
+    ):
         return False
-    need = issue.material_need
-    return bool(need and need.created_by_id == user.id)
+    profile = getattr(user, "profile", None)
+    same_department = bool(
+        profile
+        and issue.department_id
+        and profile.department_id == issue.department_id
+    )
+    if issue.material_need is not None:
+        return issue.material_need.created_by_id == user.id or (
+            has_capability(user, "resolve_issue_dispute") and same_department
+        )
+    return (
+        (has_capability(user, "acknowledge_issue") and same_department)
+        or has_capability(user, "manage_stock")
+        or has_capability(user, "resolve_issue_dispute")
+    )
 
 
 def can_select_quotation(user, quotation):

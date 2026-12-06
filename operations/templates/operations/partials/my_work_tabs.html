@@ -1,0 +1,8 @@
+{% with current=request.resolver_match.url_name %}
+<nav class="workspace-tabs" aria-label="My work views">
+  <a class="workspace-tab{% if current == 'dashboard' %} on{% endif %}" href="{% url 'dashboard' %}"{% if current == 'dashboard' %} aria-current="page"{% endif %}>Inbox</a>
+  {% if can_view_exceptions %}
+  <a class="workspace-tab{% if current == 'exceptions' %} on{% endif %}" href="{% url 'exceptions' %}"{% if current == 'exceptions' %} aria-current="page"{% endif %}>Exceptions</a>
+  {% endif %}
+</nav>
+{% endwith %}

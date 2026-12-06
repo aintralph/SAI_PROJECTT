@@ -62,6 +62,14 @@ class SystemAdministratorTests(TestCase):
         self.assertContains(response, "Role groups")
         self.assertEqual(response.context["metrics"][0]["value"], 1)
 
+    def test_operations_home_routes_system_admin_to_first_control_view(self):
+        self.client.force_login(self.sysadmin)
+        self.assertRedirects(
+            self.client.get(reverse("operations_home")),
+            reverse("exceptions"),
+            fetch_redirect_response=False,
+        )
+
     def test_account_creation_hashes_password_assigns_role_and_audits(self):
         self.client.force_login(self.sysadmin)
         role = "pr-creator"

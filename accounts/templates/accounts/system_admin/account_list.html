@@ -5,6 +5,7 @@
   <div><h1>Accounts</h1><p>Manage authorized accounts and recognized SIA role membership.</p></div>
   <div class="actions"><a class="btn btn-primary" href="{% url 'system_admin_account_create' %}">Create account</a></div>
 </div>
+{% include "accounts/partials/admin_tabs.html" %}
 <dl class="account-summary" aria-label="Account summary">
   <div><dt>Total accounts</dt><dd>{{ summary.total }}</dd></div>
   <div><dt>Active accounts</dt><dd>{{ summary.active }}</dd></div>

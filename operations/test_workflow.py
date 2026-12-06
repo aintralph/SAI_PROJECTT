@@ -280,18 +280,20 @@ class MaterialNeedWorkflowTests(TestCase):
         self.assertContains(response, 'name="unit"')
         self.assertContains(response, 'name="department"')
         self.assertRegex(
+            html, r'name="item_type"\s+value="standard"\s+checked'
+        )
+        self.assertNotRegex(
             html, r'<div[^>]*data-need-type-fields="standard"[^>]*hidden'
         )
         self.assertRegex(
             html, r'<div[^>]*data-need-type-fields="non_standard"[^>]*hidden'
         )
-        self.assertRegex(
+        self.assertNotRegex(
             html, r'<div[^>]*data-need-footer[^>]*hidden'
         )
-        self.assertRegex(
+        self.assertNotRegex(
             html, r'<button[^>]*data-final-submit[^>]*disabled'
         )
-        self.assertNotRegex(html, r'name="item_type"\s+value="standard"\s+checked')
         self.assertNotRegex(html, r'name="item_type"\s+value="non_standard"\s+checked')
         for marker in [
             "Continue",

@@ -126,7 +126,7 @@ class OperationalComboboxInventoryTests(TestCase):
         self.assertContains(response, "Non-standard material")
         self.assertContains(response, 'data-need-type-fields="standard"')
         self.assertContains(response, 'data-need-type-fields="non_standard"')
-        self.assertIn(
+        self.assertNotIn(
             "hidden",
             self._tag_for(html, 'data-need-type-fields="standard"'),
         )
@@ -134,7 +134,7 @@ class OperationalComboboxInventoryTests(TestCase):
             "hidden",
             self._tag_for(html, 'data-need-type-fields="non_standard"'),
         )
-        self.assertIn(
+        self.assertNotIn(
             "disabled",
             self._tag_for(html, 'data-need-branch-fields="standard"'),
         )
@@ -142,21 +142,21 @@ class OperationalComboboxInventoryTests(TestCase):
             "disabled",
             self._tag_for(html, 'data-need-branch-fields="non_standard"'),
         )
-        self.assertIn(
+        self.assertNotIn(
             "hidden",
             self._tag_for(html, "data-need-shared-block"),
         )
-        self.assertIn(
+        self.assertNotIn(
             "disabled",
             self._tag_for(html, "data-need-shared-fields"),
         )
-        self.assertIn("hidden", self._tag_for(html, "data-need-footer"))
-        self.assertIn("disabled", self._tag_for(html, "data-final-submit"))
+        self.assertNotIn("hidden", self._tag_for(html, "data-need-footer"))
+        self.assertNotIn("disabled", self._tag_for(html, "data-final-submit"))
         self.assertContains(response, 'name="material"')
         self.assertContains(response, 'name="description"')
         self.assertContains(response, 'name="unit"')
         self.assertContains(response, 'name="department"')
-        self.assertNotRegex(html, r'name="item_type"\s+value="standard"\s+checked')
+        self.assertRegex(html, r'name="item_type"\s+value="standard"\s+checked')
         self.assertNotRegex(html, r'name="item_type"\s+value="non_standard"\s+checked')
 
         for marker in [
@@ -182,7 +182,7 @@ class OperationalComboboxInventoryTests(TestCase):
         final_start = main_form.index("data-need-footer")
         final_end = main_form.index("</div>", final_start)
         final_actions = main_form[final_start:final_end]
-        self.assertIn("hidden", final_actions)
+        self.assertNotIn("hidden", final_actions)
         self.assertEqual(final_actions.count('type="submit"'), 1)
         self.assertEqual(final_actions.count(">Cancel</a>"), 1)
         self.assertIn("data-once", final_actions)

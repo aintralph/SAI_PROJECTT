@@ -8,7 +8,7 @@ from django.contrib.auth.models import Group
 from django.contrib.auth.views import LoginView, PasswordChangeView
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render, resolve_url
 from django.utils import timezone
 
@@ -116,6 +116,36 @@ def profile(request):
     return render(request, "accounts/profile.html", context)
 
 
+@login_required
+def settings(request):
+    from .roles import capability_label, capabilities_for, role_by_slug
+
+    tab = request.GET.get("tab", "profile").strip()
+    if tab not in {"profile", "access", "security", "appearance"}:
+        tab = "profile"
+    recognized_role = _recognized_role(request.user)
+    profile = getattr(request.user, "profile", None)
+    role_slugs = list(request.user.groups.values_list("name", flat=True))
+    capabilities = set()
+    for slug in role_slugs:
+        capabilities.update(capabilities_for(slug))
+    capability_items = [
+        {"slug": slug, "label": capability_label(slug)}
+        for slug in sorted(capabilities)
+    ]
+    roles = [role_by_slug(slug) for slug in role_slugs if role_by_slug(slug)]
+    context = _shell_context(request, "Settings")
+    context.update({
+        "tab": tab,
+        "profile": profile,
+        "recognized_role": recognized_role,
+        "roles": roles,
+        "capability_items": capability_items,
+    })
+    context["crumb_parent"] = "Account"
+    return render(request, "accounts/settings.html", context)
+
+
 def system_administrator_required(view_func):
     @wraps(view_func)
     @login_required
@@ -127,7 +157,9 @@ def system_administrator_required(view_func):
 
 
 def _recognized_role(user):
-    names = set(user.groups.values_list("name", flat=True))
+    # ``groups.all()`` uses the prefetch cache when the caller prefetched
+    # groups, while ``values_list`` would always issue a new query per user.
+    names = {group.name for group in user.groups.all()}
     for role in ROLES:
         if role["slug"] in names:
             return role
@@ -135,6 +167,8 @@ def _recognized_role(user):
 
 
 def _replace_recognized_role(user, role_slug):
+    from operations.modules import invalidate_user_access_cache
+
     recognized = set(all_slugs())
     existing = list(user.groups.filter(name__in=recognized))
     old_slugs = [group.name for group in existing]
@@ -143,6 +177,7 @@ def _replace_recognized_role(user, role_slug):
     if role_slug:
         group, _ = Group.objects.get_or_create(name=role_slug)
         user.groups.add(group)
+    invalidate_user_access_cache(user)
     return old_slugs
 
 
@@ -172,15 +207,19 @@ def system_admin_dashboard(request):
     week_start = (now - timezone.timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     failed_signins = AuditLog.objects.filter(module="auth", action="Login failed", created_at__gte=week_start).count()
 
-    active_no_role = sum(
-        1
-        for user in users.filter(is_active=True).prefetch_related("groups")
-        if not (set(user.groups.values_list("name", flat=True)) & known_slugs)
+    active_no_role = users.filter(is_active=True).exclude(
+        groups__name__in=known_slugs
+    ).count()
+    role_member_counts = dict(
+        users.filter(is_active=True, groups__name__in=known_slugs)
+        .values_list("groups__name")
+        .annotate(total=Count("id"))
     )
-    role_waiting = []
-    for role in ROLES:
-        if not users.filter(is_active=True, groups__name=role["slug"]).exists():
-            role_waiting.append(role["label"])
+    role_waiting = [
+        role["label"]
+        for role in ROLES
+        if not role_member_counts.get(role["slug"])
+    ]
 
     recent_users = users.select_related("profile").prefetch_related("groups").order_by("-last_login", "-date_joined")[:8]
     context = _shell_context(request, "Dashboard")
@@ -229,11 +268,16 @@ def system_admin_accounts(request):
         if len(search_suggestions) >= 30:
             break
     known_slugs = set(all_slugs())
+    counts = users.aggregate(
+        total=Count("id", distinct=True),
+        active=Count("id", filter=Q(is_active=True), distinct=True),
+        staff=Count("id", filter=Q(is_staff=True), distinct=True),
+    )
     summary = {
-        "total": users.count(),
-        "active": users.filter(is_active=True).count(),
-        "staff": users.filter(is_staff=True).count(),
-        "no_role": users.exclude(groups__name__in=known_slugs).distinct().count(),
+        "total": counts["total"] or 0,
+        "active": counts["active"] or 0,
+        "staff": counts["staff"] or 0,
+        "no_role": users.exclude(groups__name__in=known_slugs).count(),
     }
     if search:
         users = users.filter(
@@ -378,14 +422,32 @@ def system_admin_account_edit(request, user_id):
 @system_administrator_required
 def system_admin_role_groups(request):
     User = get_user_model()
-    role_rows = []
-    for role in ROLES:
-        members = User.objects.filter(groups__name=role["slug"])
-        role_rows.append({
+    slugs = [role["slug"] for role in ROLES]
+    member_counts = {
+        row["groups__name"]: row
+        for row in (
+            User.objects.filter(groups__name__in=slugs)
+            .values("groups__name")
+            .annotate(
+                active_member_count=Count(
+                    "id", filter=Q(is_active=True), distinct=True
+                ),
+                total_member_count=Count("id", distinct=True),
+            )
+        )
+    }
+    role_rows = [
+        {
             **role,
-            "active_member_count": members.filter(is_active=True).distinct().count(),
-            "total_member_count": members.distinct().count(),
-        })
+            "active_member_count": member_counts.get(role["slug"], {}).get(
+                "active_member_count", 0
+            ),
+            "total_member_count": member_counts.get(role["slug"], {}).get(
+                "total_member_count", 0
+            ),
+        }
+        for role in ROLES
+    ]
     context = _shell_context(request, "Role groups")
     context.update({"role_rows": role_rows})
     context["crumb_parent"] = "Administration"

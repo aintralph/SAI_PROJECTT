@@ -6,6 +6,7 @@
 
 {% block content %}
 <div class="page-head"><div><h1>Client decisions</h1><p>Unresolved policy points are records, not comments. Confirm or defer each one with evidence.</p></div></div>
+{% include "operations/partials/operations_tabs.html" %}
 <section class="panel">
   <div class="panel-head"><h2>{{ decisions|length }} decision{{ decisions|length|pluralize }}</h2></div>
   <div class="panel-body">

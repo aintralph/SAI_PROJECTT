@@ -9,13 +9,16 @@ import hashlib
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import Http404
 
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.views import render_access_denied
@@ -25,16 +28,19 @@ from .conf import setting
 from .forms import (
     AIDecisionForm,
     AttachmentForm,
+    CancelIssueForm,
     ClientDecisionForm,
     CreditNoteForm,
     DeliveryAcceptanceForm,
     DeliveryRejectionForm,
     DeliveryReturnForm,
+    InvoiceCorrectionForm,
     IssueResolutionForm,
     OrderRevisionForm,
     PaymentApprovalForm,
     PaymentRecordForm,
     PaymentReversalForm,
+    RejectionDispositionForm,
     PODispatchForm,
     ReasonForm,
     OptionalReasonForm,
@@ -300,18 +306,30 @@ def order_cancel(request, reference):
     if request.method == "POST" and form.is_valid():
         try:
             services.cancel_purchase_order(
-                request.user, purchase_order=obj, reason=form.cleaned_data["reason"]
+                request.user,
+                purchase_order=obj,
+                reason=form.cleaned_data["reason"],
+                close_remaining=obj.status == obj.Status.PARTIALLY_DELIVERED,
             )
         except services.WorkflowError as error:
             form.add_error(None, str(error))
         else:
-            messages.success(request, "Purchase order cancelled.")
+            messages.success(
+                request,
+                "Remaining quantity closed."
+                if obj.status == obj.Status.PARTIALLY_DELIVERED
+                else "Purchase order cancelled.",
+            )
             return _detail("orders", reference)
     return _render_action(
         request,
         "orders",
         form,
-        title="Cancel purchase order",
+        title=(
+            "Close remaining quantity"
+            if obj.status == obj.Status.PARTIALLY_DELIVERED
+            else "Cancel purchase order"
+        ),
         action_url=reverse("order_cancel", args=[reference]),
     )
 
@@ -472,6 +490,35 @@ def delivery_return(request, reference):
     )
 
 
+@login_required
+@require_http_methods(["GET", "POST"])
+def delivery_disposition(request, reference):
+    if not _require_capability(request, "inspect_delivery"):
+        return render_access_denied(request)
+    obj = _get_scoped_or_404(request.user, "deliveries", reference)
+    form = RejectionDispositionForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            services.record_rejection_disposition(
+                request.user,
+                delivery=obj,
+                disposition=form.cleaned_data["disposition"],
+                notes=form.cleaned_data["notes"],
+            )
+        except services.WorkflowError as error:
+            form.add_error(None, str(error))
+        else:
+            messages.success(request, "Rejected quantity disposition recorded.")
+            return _detail("deliveries", reference)
+    return _render_action(
+        request,
+        "deliveries",
+        form,
+        title="Record rejected quantity disposition",
+        action_url=reverse("delivery_disposition", args=[reference]),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Issue dispute lifecycle
 # ---------------------------------------------------------------------------
@@ -510,11 +557,14 @@ def issue_cancel(request, reference):
     if not _require_capability(request, "cancel_issue"):
         return render_access_denied(request)
     obj = _get_scoped_or_404(request.user, "issues", reference)
-    form = ReasonForm(request.POST or None)
+    form = CancelIssueForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         try:
             services.cancel_issue(
-                request.user, issue=obj, reason=form.cleaned_data["reason"]
+                request.user,
+                issue=obj,
+                reason=form.cleaned_data["reason"],
+                restore_stock=form.cleaned_data["restore_stock"] == "yes",
             )
         except services.WorkflowError as error:
             form.add_error(None, str(error))
@@ -533,6 +583,47 @@ def issue_cancel(request, reference):
 # ---------------------------------------------------------------------------
 # Invoice and payment lifecycle
 # ---------------------------------------------------------------------------
+@login_required
+@require_http_methods(["GET", "POST"])
+def invoice_correct(request, reference):
+    if not _require_capability(request, "log_invoice"):
+        return render_access_denied(request)
+    obj = _get_scoped_or_404(request.user, "invoices", reference)
+    form = InvoiceCorrectionForm(
+        request.POST or None,
+        initial={
+            "invoice_number": obj.invoice_number,
+            "invoice_date": obj.invoice_date,
+            "quantity_invoiced": obj.quantity_invoiced,
+            "amount": obj.amount,
+            "remarks": obj.remarks,
+        },
+    )
+    if request.method == "POST" and form.is_valid():
+        try:
+            services.correct_invoice(
+                request.user,
+                invoice=obj,
+                invoice_number=form.cleaned_data["invoice_number"],
+                invoice_date=form.cleaned_data["invoice_date"],
+                quantity_invoiced=form.cleaned_data["quantity_invoiced"],
+                amount=form.cleaned_data["amount"],
+                remarks=form.cleaned_data["remarks"],
+            )
+        except services.WorkflowError as error:
+            form.add_error(None, str(error))
+        else:
+            messages.success(request, "Invoice corrected and returned to handoff.")
+            return _detail("invoices", reference)
+    return _render_action(
+        request,
+        "invoices",
+        form,
+        title="Correct invoice",
+        action_url=reverse("invoice_correct", args=[reference]),
+    )
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def invoice_reopen(request, reference):
@@ -684,7 +775,15 @@ def invoice_credit_note(request, reference):
 def stock_adjustment_request(request):
     if not _require_capability(request, "manage_stock"):
         return render_access_denied(request)
-    form = StockAdjustmentRequestForm(request.POST or None)
+    initial = {}
+    if request.method != "POST":
+        material_id = request.GET.get("material", "").strip()
+        if material_id:
+            initial["material"] = material_id
+        delta = request.GET.get("delta", "").strip()
+        if delta:
+            initial["delta"] = delta
+    form = StockAdjustmentRequestForm(request.POST or None, initial=initial)
     if request.method == "POST" and form.is_valid():
         try:
             adjustment = services.request_stock_adjustment(
@@ -757,10 +856,11 @@ def stock_adjustment_detail(request, pk):
 def stock_reconcile(request):
     if not _require_capability(request, "manage_stock"):
         return render_access_denied(request)
-    reports = [
-        services.reconcile_stock(material)
-        for material in Material.objects.order_by("code")
-    ]
+    reports = []
+    for material in Material.objects.order_by("code"):
+        report = services.reconcile_stock(material)
+        report["suggested_delta"] = -report["drift"]
+        reports.append(report)
     return render(
         request,
         "operations/stock_reconcile.html",
@@ -848,6 +948,25 @@ def sap_posting_action(request, pk):
     return redirect("sap_queue")
 
 
+@login_required
+@require_POST
+def sap_retry_failed(request):
+    if not has_capability(request.user, "manage_sap"):
+        return render_access_denied(request)
+    postings = SapPosting.objects.filter(
+        status__in=[SapPosting.Status.FAILED, SapPosting.Status.DEFERRED]
+    )
+    retried = 0
+    for posting in postings:
+        try:
+            services.retry_sap_posting(request.user, posting=posting)
+            retried += 1
+        except services.WorkflowError:
+            continue
+    messages.success(request, f"{retried} posting{'s' if retried != 1 else ''} queued for retry.")
+    return redirect("sap_queue")
+
+
 # ---------------------------------------------------------------------------
 # Client decisions, exceptions, audit, health, notifications
 # ---------------------------------------------------------------------------
@@ -874,7 +993,13 @@ def client_decision_confirm(request, pk):
     if not has_capability(request.user, "manage_client_decisions"):
         return render_access_denied(request)
     decision = get_object_or_404(ClientDecision, pk=pk)
-    form = ClientDecisionForm(request.POST or None)
+    form = ClientDecisionForm(
+        request.POST or None,
+        initial={
+            "status": ClientDecision.Status.CONFIRMED,
+            "decision": decision.description,
+        },
+    )
     if request.method == "POST" and form.is_valid():
         decision.status = form.cleaned_data["status"]
         decision.decision = form.cleaned_data["decision"]
@@ -909,9 +1034,19 @@ def client_decision_confirm(request, pk):
 
 
 @login_required
-def exceptions(request):
-    if not has_capability(request.user, "view_exceptions"):
-        return render_access_denied(request)
+def operations_home(request):
+    if has_capability(request.user, "view_exceptions"):
+        return redirect("exceptions")
+    if has_capability(request.user, "view_sap_queue"):
+        return redirect("sap_queue")
+    if has_capability(request.user, "manage_client_decisions"):
+        return redirect("client_decisions")
+    if has_capability(request.user, "view_audit"):
+        return redirect("audit_log")
+    return render_access_denied(request)
+
+
+def _build_exception_items():
     items = []
     for obj in PurchaseRequest.objects.filter(
         status__in=[PurchaseRequest.Status.RETURNED, PurchaseRequest.Status.REJECTED]
@@ -1001,6 +1136,90 @@ def exceptions(request):
                 "pk": obj.pk,
             }
         )
+    for obj in PurchaseRequest.objects.filter(
+        status=PurchaseRequest.Status.PENDING_ODM
+    ):
+        items.append(
+            {
+                "reference": obj.reference,
+                "module": "requests",
+                "reason": "Purchase request awaiting ODM decision",
+                "age": (timezone.now() - obj.updated_at).days,
+            }
+        )
+    for obj in PurchaseOrder.objects.filter(
+        status__in=[
+            PurchaseOrder.Status.SITE_REVIEW,
+            PurchaseOrder.Status.STRATEGIC_APPROVAL,
+        ]
+    ):
+        items.append(
+            {
+                "reference": obj.reference,
+                "module": "orders",
+                "reason": f"Order awaiting {obj.get_status_display().lower()}",
+                "age": (timezone.now() - obj.updated_at).days,
+            }
+        )
+    for obj in Invoice.objects.filter(
+        status__in=[
+            Invoice.Status.LOGGED,
+            Invoice.Status.HANDED_OFF,
+            Invoice.Status.MATCHED,
+        ]
+    ):
+        items.append(
+            {
+                "reference": obj.reference,
+                "module": "invoices",
+                "reason": f"Invoice {obj.get_status_display().lower()}",
+                "age": (timezone.now() - obj.updated_at).days,
+            }
+        )
+    for obj in Delivery.objects.filter(
+        status__in=[
+            Delivery.Status.PARTIALLY_ACCEPTED,
+            Delivery.Status.REJECTED,
+        ],
+        quantity_rejected__gt=0,
+        rejection_disposition="",
+    ):
+        items.append(
+            {
+                "reference": obj.reference,
+                "module": "deliveries",
+                "reason": f"Rejected quantity awaiting disposition ({obj.quantity_rejected})",
+                "age": (timezone.now() - obj.created_at).days,
+            }
+        )
+    for obj in MaterialNeed.objects.filter(
+        status__in=[
+            MaterialNeed.Status.OPEN,
+            MaterialNeed.Status.CONVERTED,
+        ],
+        updated_at__lte=timezone.now() - timedelta(days=3),
+    ):
+        items.append(
+            {
+                "reference": obj.reference,
+                "module": "needs",
+                "reason": f"Need stalled in {obj.get_status_display().lower()}",
+                "age": (timezone.now() - obj.updated_at).days,
+            }
+        )
+    items.sort(key=lambda item: item["age"], reverse=True)
+    return items
+
+
+@login_required
+def exceptions(request):
+    if not has_capability(request.user, "view_exceptions"):
+        return render_access_denied(request)
+    cache_key = f"sia:exceptions:{request.user.pk}"
+    items = cache.get(cache_key)
+    if items is None:
+        items = _build_exception_items()
+        cache.set(cache_key, items, 60)
 
     return render(
         request,
@@ -1021,6 +1240,8 @@ def audit_log(request):
     queryset = AuditLog.objects.select_related("actor").order_by("-created_at")
     query = request.GET.get("q", "").strip()
     event = request.GET.get("event", "").strip()
+    date_from = parse_date(request.GET.get("date_from", "").strip())
+    date_to = parse_date(request.GET.get("date_to", "").strip())
     if query:
         queryset = queryset.filter(
             Q(record_reference__icontains=query)
@@ -1030,8 +1251,18 @@ def audit_log(request):
 
     if event:
         queryset = queryset.filter(event=event)
+    if date_from:
+        queryset = queryset.filter(created_at__date__gte=date_from)
+    if date_to:
+        queryset = queryset.filter(created_at__date__lte=date_to)
     page_obj = Paginator(queryset, setting("PAGE_SIZE")).get_page(
         request.GET.get("page")
+    )
+    event_choices = (
+        AuditLog.objects.exclude(event="")
+        .values_list("event", flat=True)
+        .distinct()
+        .order_by("event")
     )
     return render(
         request,
@@ -1040,6 +1271,9 @@ def audit_log(request):
             "page_obj": page_obj,
             "query": query,
             "event": event,
+            "date_from": request.GET.get("date_from", ""),
+            "date_to": request.GET.get("date_to", ""),
+            "event_choices": event_choices,
             "role": _role_context(request.user),
             "nav_modules": [],
             "active_module": "audit",
@@ -1049,19 +1283,23 @@ def audit_log(request):
 
 @login_required
 def account_health(request):
-    from accounts.roles import capabilities_for, role_by_slug
+    from accounts.roles import capability_label, capabilities_for, role_by_slug
 
     role_slugs = list(request.user.groups.values_list("name", flat=True))
     capabilities = set()
     for slug in role_slugs:
         capabilities.update(capabilities_for(slug))
+    ordered_capabilities = sorted(capabilities)
     return render(
         request,
         "operations/account_health.html",
         {
             "roles": [role_by_slug(role) for role in role_slugs if role_by_slug(role)],
-            "capabilities": sorted(capabilities),
-
+            "capabilities": ordered_capabilities,
+            "capability_items": [
+                {"slug": slug, "label": capability_label(slug)}
+                for slug in ordered_capabilities
+            ],
             "profile": getattr(request.user, "profile", None),
             "role": _role_context(request.user),
             "nav_modules": [],
@@ -1091,8 +1329,32 @@ def notification_read(request, pk):
     notification = get_object_or_404(
         Notification, pk=pk, recipient=request.user
     )
-    notification.read_at = timezone.now()
-    notification.save(update_fields=["read_at"])
+    if notification.read_at is None:
+        notification.read_at = timezone.now()
+        notification.save(update_fields=["read_at"])
+        from .context_processors import invalidate_unread_notification_count
+
+        invalidate_unread_notification_count(request.user.pk)
+    next_url = (request.POST.get("next") or "").strip()
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(next_url)
+    return redirect("notifications")
+
+
+@login_required
+@require_POST
+def notification_mark_all(request):
+    Notification.objects.filter(
+        recipient=request.user, read_at__isnull=True
+    ).update(read_at=timezone.now())
+    from .context_processors import invalidate_unread_notification_count
+
+    invalidate_unread_notification_count(request.user.pk)
+    messages.success(request, "All notifications marked as read.")
     return redirect("notifications")
 
 

@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management import call_command, CommandError
 from django.test import Client, TestCase
+from django.urls import reverse
 
 from accounts.roles import (
     CAPABILITIES,
@@ -196,5 +197,28 @@ class SyncRoleUsersCommandTests(TestCase):
 
         self.assertEqual(dashboard.status_code, 200)
         self.assertEqual(records.status_code, 200)
-        self.assertContains(dashboard, "Not connected")
+        self.assertContains(dashboard, "My work")
+        self.assertContains(dashboard, "Needs your action")
+        self.assertNotContains(dashboard, "Not connected")
         self.assertContains(records, "No records yet")
+
+    def test_settings_merges_profile_access_security_and_appearance(self):
+        call_command("sync_roles", stdout=StringIO())
+        password = secrets.token_urlsafe(24)
+        call_command("sync_role_users", password=password, stdout=StringIO())
+        client = Client()
+        self.assertTrue(
+            client.login(
+                username="test_enduser_maintenance_lead",
+                password=password,
+            )
+        )
+        profile = client.get(reverse("settings"))
+        access = client.get(reverse("settings") + "?tab=access")
+        security = client.get(reverse("settings") + "?tab=security")
+        appearance = client.get(reverse("settings") + "?tab=appearance")
+        self.assertContains(profile, "Profile")
+        self.assertContains(profile, "Access &amp; roles")
+        self.assertContains(access, "Capabilities")
+        self.assertContains(security, "Change password")
+        self.assertContains(appearance, "Theme preference")

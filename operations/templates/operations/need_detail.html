@@ -11,11 +11,10 @@
 <div class="page-head">
   <div>
     <h1 class="mono">{{ reference }}</h1>
-    <p>{{ module.label }}</p>
-    <p><span class="status"><i class="dot"></i>{{ status }}</span></p>
+    <p>{{ module.label }} · <span class="status"><i class="dot"></i>{{ status }}</span></p>
   </div>
   <div class="actions">
-    <a class="btn btn-primary" href="{{ module.url }}">Back to list</a>
+    <a class="btn btn-ghost" href="{{ module.url }}">Back to list</a>
   </div>
 </div>
 
@@ -28,44 +27,9 @@
 </div>
 {% endif %}
 
+{% if action_form or actions or action_message %}
 <section class="panel">
-
-  <div class="panel-head"><h2>Fields</h2></div>
-  <div class="panel-body">
-    {% if fields %}
-      <dl class="kv">
-        {% for field in fields %}
-          <dt>{{ field.label }}</dt>
-          <dd>{{ field.value }}</dd>
-        {% endfor %}
-      </dl>
-    {% else %}
-      {% with title="Record not found" body="Records are not connected to a database yet." %}
-        {% include "operations/partials/empty_state.html" %}
-      {% endwith %}
-    {% endif %}
-  </div>
-</section>
-
-<section class="panel mt">
-  <div class="panel-head"><h2>Linked records</h2></div>
-  <div class="panel-body">
-    <ul class="mini">
-      {% for linked in chain %}
-        <li><i class="dot"></i><a class="mono" href="{% url 'need_detail' linked.module_key linked.reference %}">{{ linked.reference }}</a></li>
-      {% endfor %}
-      {% for linked in reference_only_links %}
-        <li><i class="dot"></i><span class="mono">{{ linked.reference }}</span><span class="hint">{{ linked.note }}</span></li>
-      {% endfor %}
-      {% if not chain and not reference_only_links %}
-        <li>Nothing is linked yet.</li>
-      {% endif %}
-    </ul>
-  </div>
-</section>
-
-<section class="panel mt">
-  <div class="panel-head"><h2>Actions</h2></div>
+  <div class="panel-head"><h2>Next action</h2></div>
   <div class="panel-body">
     {% if action_form %}
       <h3>{{ action_form.title }}</h3>
@@ -108,125 +72,158 @@
     {% endif %}
   </div>
 </section>
-
-<section class="panel mt">
-  <div class="panel-head"><h2>Advisory and integration state</h2></div>
-  <div class="panel-body">
-    <div class="row">
-      {% if ai_enabled and can_request_ai %}
-      <form method="post" action="{% url 'ai_review_request' module.key reference %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><button class="btn btn-ghost" type="submit">Request AI review</button></form>
-      {% endif %}
-      {% if rules_enabled and can_run_compliance %}
-      <form method="post" action="{% url 'compliance_run' module.key reference %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><button class="btn btn-ghost" type="submit">Run preflight checks</button></form>
-      {% endif %}
-    </div>
-    <p class="hint">AI is advisory only: it cannot choose a route, submit, approve, or pay. Preflight rules are deterministic and may block.</p>
-    {% if ai_reviews %}
-      <h3>AI advisory</h3>
-      {% for review in ai_reviews %}
-        <div class="alert" role="status">
-          <b>Advisory — no decision recorded.</b>
-          {{ review.get_status_display }} · {{ review.recommendation|default:"—" }}
-          {% if review.confidence %} · confidence {{ review.confidence }}{% endif %}
-          <p>{{ review.summary }}</p>
-          {% if review.status == "completed" %}
-            <form method="post" action="{% url 'ai_review_decide' review.pk %}" class="row">
-              {% csrf_token %}
-        <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
-              <select name="decision" class="input">
-                <option value="agree">Agree</option>
-                <option value="override">Override</option>
-                <option value="dismiss">Dismiss</option>
-              </select>
-              <input class="input" name="reason" placeholder="Reason (override/dismiss)">
-              <button class="btn btn-ghost" type="submit">Record</button>
-            </form>
-          {% endif %}
-        </div>
-      {% endfor %}
-    {% endif %}
-    {% if compliance_checks %}
-      <h3>Preflight checks</h3>
-      <ul class="mini">
-        {% for check in compliance_checks %}
-          <li><b>{{ check.rule_key }}</b> · {{ check.get_result_display }}<br><span class="hint">{{ check.message }}</span></li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-    {% if sap_postings %}
-      <h3>SAP postings</h3>
-      <ul class="mini">
-        {% for posting in sap_postings %}
-          <li><b>{{ posting.get_kind_display }}</b> · {{ posting.get_status_display }} · {{ posting.sap_document_number|default:"no SAP number" }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-  </div>
-</section>
-
-{% if attachments %}
-<section class="panel mt">
-  <div class="panel-head"><h2>Evidence attachments</h2></div>
-  <div class="panel-body">
-    <ul class="mini">
-      {% for attachment in attachments %}
-        <li>
-          <a href="{% url 'attachment_download' attachment.pk %}">{{ attachment.original_name }}</a>
-          <span class="hint">{{ attachment.uploaded_at|date:"Y-m-d H:i" }} · {{ attachment.description|default:"No description" }}</span>
-        </li>
-      {% endfor %}
-    </ul>
-  </div>
-</section>
 {% endif %}
 
-{% if hardening_actions %}
-<section class="panel mt">
-  <div class="panel-head"><h2>Lifecycle controls</h2></div>
+<section class="panel{% if action_form or actions or action_message %} mt{% endif %}">
+  <div class="panel-head"><h2>Overview</h2></div>
   <div class="panel-body">
-    <div class="row">
-      {% for action in hardening_actions %}
-        <a class="btn btn-ghost" href="{{ action.url }}">{{ action.label }}</a>
-      {% endfor %}
+    {% if fields %}
+      <dl class="kv">
+        {% for field in fields %}
+          <dt>{{ field.label }}</dt>
+          <dd>{{ field.value }}</dd>
+        {% endfor %}
+      </dl>
+    {% else %}
+      {% with title="Record not found" body="This record has no details to show." %}
+        {% include "operations/partials/empty_state.html" %}
+      {% endwith %}
+    {% endif %}
+
+    <div class="detail-section">
+      <h3>Linked records</h3>
+      <ul class="mini plain">
+        {% for linked in chain %}
+          <li><i class="dot"></i><a class="mono" href="{% url 'need_detail' linked.module_key linked.reference %}">{{ linked.reference }}</a></li>
+        {% endfor %}
+        {% for linked in reference_only_links %}
+          <li><i class="dot"></i><span class="mono">{{ linked.reference }}</span><span class="hint">{{ linked.note }}</span></li>
+        {% endfor %}
+        {% if not chain and not reference_only_links %}
+          <li>Nothing is linked yet.</li>
+        {% endif %}
+      </ul>
     </div>
   </div>
 </section>
-{% endif %}
 
-{% if ledger %}
-
-<section class="panel mt">
-  <div class="panel-head"><h2>Stock movements</h2></div>
+<details class="panel disclosure mt">
+  <summary class="panel-head">
+    <h2>More</h2>
+    <span class="disclosure-hint">Checks, documents, lifecycle and stock movements</span>
+  </summary>
   <div class="panel-body">
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Time</th>
-            <th scope="col">Actor</th>
-            <th scope="col" class="r">Change</th>
-            <th scope="col">Reason</th>
-            <th scope="col">Source</th>
-            <th scope="col">Note</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for movement in ledger %}
-            <tr>
-              <td>{{ movement.created_at|date:"Y-m-d H:i" }}</td>
-              <td>{{ movement.actor }}</td>
-              <td class="r">{{ movement.delta }}</td>
-              <td>{{ movement.reason }}</td>
-              <td class="mono">{{ movement.source }}</td>
-              <td>{{ movement.note }}</td>
-            </tr>
+    <div class="detail-section">
+      <h3>Integration &amp; checks</h3>
+      <div class="row">
+        {% if ai_enabled and can_request_ai %}
+        <form method="post" action="{% url 'ai_review_request' module.key reference %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><button class="btn btn-ghost" type="submit">Request AI review</button></form>
+        {% endif %}
+        {% if rules_enabled and can_run_compliance %}
+        <form method="post" action="{% url 'compliance_run' module.key reference %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><button class="btn btn-ghost" type="submit">Run preflight checks</button></form>
+        {% endif %}
+      </div>
+      <p class="hint">AI is advisory only: it cannot choose a route, submit, approve, or pay. Preflight rules are deterministic and may block.</p>
+      {% if ai_reviews %}
+        <h3>AI advisory</h3>
+        {% for review in ai_reviews %}
+          <div class="alert" role="status">
+            <b>Advisory — no decision recorded.</b>
+            {{ review.get_status_display }} · {{ review.recommendation|default:"—" }}
+            {% if review.confidence %} · confidence {{ review.confidence }}{% endif %}
+            <p>{{ review.summary }}</p>
+            {% if review.status == "completed" %}
+              <form method="post" action="{% url 'ai_review_decide' review.pk %}" class="row">
+                {% csrf_token %}
+                <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+                <select name="decision" class="input">
+                  <option value="agree">Agree</option>
+                  <option value="override">Override</option>
+                  <option value="dismiss">Dismiss</option>
+                </select>
+                <input class="input" name="reason" placeholder="Reason (override/dismiss)">
+                <button class="btn btn-ghost" type="submit">Record</button>
+              </form>
+            {% endif %}
+          </div>
+        {% endfor %}
+      {% endif %}
+      {% if compliance_checks %}
+        <h3>Preflight checks</h3>
+        <ul class="mini plain">
+          {% for check in compliance_checks %}
+            <li><b>{{ check.rule_key }}</b> · {{ check.get_result_display }}<br><span class="hint">{{ check.message }}</span></li>
           {% endfor %}
-        </tbody>
-      </table>
+        </ul>
+      {% endif %}
+      {% if sap_postings %}
+        <h3>SAP postings</h3>
+        <ul class="mini plain">
+          {% for posting in sap_postings %}
+            <li><b>{{ posting.get_kind_display }}</b> · {{ posting.get_status_display }} · {{ posting.sap_document_number|default:"no SAP number" }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
     </div>
+
+    {% if attachments %}
+    <div class="detail-section">
+      <h3>Evidence attachments</h3>
+      <ul class="mini plain">
+        {% for attachment in attachments %}
+          <li>
+            <a href="{% url 'attachment_download' attachment.pk %}">{{ attachment.original_name }}</a>
+            <span class="hint">{{ attachment.uploaded_at|date:"Y-m-d H:i" }} · {{ attachment.description|default:"No description" }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    {% if hardening_actions %}
+    <div class="detail-section">
+      <h3>Lifecycle controls</h3>
+      <div class="row">
+        {% for action in hardening_actions %}
+          <a class="btn btn-ghost" href="{{ action.url }}">{{ action.label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if ledger %}
+    <div class="detail-section">
+      <h3>Stock movements</h3>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col">Actor</th>
+              <th scope="col" class="r">Change</th>
+              <th scope="col">Reason</th>
+              <th scope="col">Source</th>
+              <th scope="col">Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for movement in ledger %}
+              <tr>
+                <td>{{ movement.created_at|date:"Y-m-d H:i" }}</td>
+                <td>{{ movement.actor }}</td>
+                <td class="r">{{ movement.delta }}</td>
+                <td>{{ movement.reason }}</td>
+                <td class="mono">{{ movement.source }}</td>
+                <td>{{ movement.note }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
   </div>
-</section>
-{% endif %}
+</details>
 {% endblock %}
 
 {% block page_js %}

@@ -380,10 +380,11 @@ class PublicSchemaSecurityTests(TestCase):
 
         from operations.db_security import harden_public_schema
 
-        with patch("operations.db_security.connection.cursor") as cursor:
+        with patch("operations.db_security.connection") as connection:
+            connection.vendor = "sqlite"
             harden_public_schema()
 
-        cursor.assert_not_called()
+        connection.cursor.assert_not_called()
 
     def test_hardening_enables_rls_and_revokes_api_roles(self):
         from unittest.mock import patch

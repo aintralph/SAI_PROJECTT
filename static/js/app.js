@@ -2,6 +2,15 @@
   const themeButton = document.querySelector(".theme-btn");
   const root = document.documentElement;
 
+  try {
+    const savedTheme = window.localStorage.getItem("sia-theme");
+    if (savedTheme === "light" || savedTheme === "dark") {
+      root.dataset.theme = savedTheme;
+    }
+  } catch (error) {
+    console.error("Unable to read the saved theme preference.", error);
+  }
+
   if (themeButton) {
     const updateThemeLabel = () => {
       const action = root.dataset.theme === "dark"
@@ -11,14 +20,6 @@
       themeButton.title = action;
     };
 
-    try {
-      const savedTheme = window.localStorage.getItem("sia-theme");
-      if (savedTheme === "light" || savedTheme === "dark") {
-        root.dataset.theme = savedTheme;
-      }
-    } catch (error) {
-      console.error("Unable to read the saved theme preference.", error);
-    }
     updateThemeLabel();
 
     themeButton.addEventListener("click", () => {
@@ -47,6 +48,50 @@
       form.dataset.onceSubmitted = "true";
       onceButton.disabled = true;
     });
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const opener = event.target.closest("[data-dialog-open]");
+    if (opener) {
+      const dialog = document.getElementById(opener.dataset.dialogOpen);
+      if (dialog) {
+        if (typeof dialog.showModal === "function") dialog.showModal();
+        else dialog.setAttribute("open", "open");
+      }
+      return;
+    }
+    const closer = event.target.closest("[data-dialog-close]");
+    if (closer) {
+      const dialog = closer.closest("dialog");
+      if (dialog && dialog.open) dialog.close();
+    }
+  });
+
+  document.querySelectorAll("dialog").forEach((dialog) => {
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog && dialog.open) dialog.close();
+    });
+  });
+
+  document.querySelectorAll("dialog[data-auto-open]").forEach((dialog) => {
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "open");
+  });
+
+  document.querySelectorAll("[data-toast]").forEach((toast) => {
+    const dismiss = () => {
+      toast.classList.add("is-leaving");
+      window.setTimeout(() => toast.remove(), 220);
+    };
+    const timer = window.setTimeout(dismiss, 6000);
+    const close = toast.querySelector("[data-toast-close]");
+    if (close) {
+      close.addEventListener("click", () => {
+        window.clearTimeout(timer);
+        dismiss();
+      });
+    }
   });
 
   const errorSummary = document.querySelector(".error-summary");

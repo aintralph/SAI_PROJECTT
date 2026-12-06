@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -26,7 +27,7 @@ load_dotenv(BASE_DIR / ".env")
 SECRET_KEY = "django-insecure-q#3%sm2$t)(=_u+s0i*^g(dkgd-b&juz*q4i7mvh($j77g45t_"
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 
 ALLOWED_HOSTS = []
 
@@ -40,6 +41,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.postgres",
     "accounts",
     "operations",
 ]
@@ -89,8 +91,16 @@ DATABASES = {
         "PASSWORD": os.environ["DB_PASSWORD"],
         "HOST": os.environ["DB_HOST"],
         "PORT": os.environ.get("DB_PORT", "5432"),
+        # Reuse connections instead of paying a new TLS handshake to the
+        # remote pooler on every request.
+        "CONN_MAX_AGE": int(os.environ.get("DB_CONN_MAX_AGE", "60")),
+        "CONN_HEALTH_CHECKS": True,
+        # Supabase's transaction pooler must not see server-side prepared
+        # statements or named cursors from a previous transaction.
+        "DISABLE_SERVER_SIDE_CURSORS": True,
         "OPTIONS": {
             "sslmode": "require",
+            "prepare_threshold": None,
         },
     }
 }
@@ -181,3 +191,16 @@ if os.environ.get("DJANGO_TEST_FAST_HASHER") == "1":
     PASSWORD_HASHERS = [
         "django.contrib.auth.hashers.MD5PasswordHasher",
     ]
+
+# Cached read models must not leak between tests that create or mutate the
+# underlying rows.
+if any(argument in {"test", "pytest"} for argument in sys.argv):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.dummy.DummyCache",
+        }
+    }
+    # Persistent connections keep a session on the test database and block
+    # teardown on remote Postgres instances.
+    DATABASES["default"]["CONN_MAX_AGE"] = 0
+    DATABASES["default"]["CONN_HEALTH_CHECKS"] = False

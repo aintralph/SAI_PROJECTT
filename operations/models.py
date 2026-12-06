@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 
 from accounts.models import Department
@@ -137,6 +138,16 @@ class MaterialNeed(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "updated_at"],
+                name="need_status_updated_idx",
+            ),
+            models.Index(
+                fields=["created_by", "status"],
+                name="need_creator_status_idx",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(quantity__gt=0),
@@ -233,6 +244,16 @@ class PurchaseRequest(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "updated_at"],
+                name="pr_status_updated_idx",
+            ),
+            models.Index(
+                fields=["created_by", "status"],
+                name="pr_creator_status_idx",
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["material_need"],
@@ -417,6 +438,12 @@ class PurchaseOrder(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "updated_at"],
+                name="po_status_updated_idx",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(total_amount__gte=0),
@@ -441,6 +468,12 @@ class Delivery(models.Model):
         REJECTED = "rejected", "Rejected"
         RETURNED = "returned", "Returned to Supplier"
 
+    class RejectionDisposition(models.TextChoices):
+        RETURN = "return", "Return to supplier"
+        SCRAP = "scrap", "Scrap"
+        REWORK = "rework", "Rework"
+        REPLACEMENT = "replacement", "Replacement requested"
+
     reference = models.CharField(max_length=30, unique=True, db_index=True)
     purchase_order = models.ForeignKey(
         PurchaseOrder,
@@ -464,6 +497,21 @@ class Delivery(models.Model):
     expiry_date = models.DateField(null=True, blank=True)
     remarks = models.TextField(blank=True)
     inspection_notes = models.TextField(blank=True, default="")
+    rejection_disposition = models.CharField(
+        max_length=20,
+        choices=RejectionDisposition.choices,
+        blank=True,
+        default="",
+    )
+    rejection_disposition_notes = models.TextField(blank=True, default="")
+    rejection_disposition_at = models.DateTimeField(null=True, blank=True)
+    rejection_disposition_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="dispositioned_deliveries",
+    )
     received_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -486,6 +534,16 @@ class Delivery(models.Model):
     class Meta:
         verbose_name_plural = "Deliveries"
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "created_at"],
+                name="delivery_status_created_idx",
+            ),
+            models.Index(
+                fields=["status", "quantity_rejected"],
+                name="delivery_rejected_idx",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(quantity_received__gt=0),
@@ -534,6 +592,11 @@ class IssueSlip(models.Model):
         related_name="issue_slips",
     )
     quantity_issued = models.DecimalField(max_digits=12, decimal_places=2)
+    quantity_disputed = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -595,6 +658,12 @@ class IssueSlip(models.Model):
 
     class Meta:
         ordering = ["-issued_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "issued_at"],
+                name="issue_status_issued_idx",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(quantity_issued__gt=0),
@@ -711,6 +780,12 @@ class Invoice(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "updated_at"],
+                name="invoice_status_updated_idx",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(amount__gte=0),
@@ -873,6 +948,17 @@ class AuditLog(models.Model):
             models.Index(fields=["module", "created_at"]),
             models.Index(fields=["object_type", "object_id"]),
             models.Index(fields=["event", "created_at"]),
+            models.Index(fields=["created_at"], name="audit_created_idx"),
+            GinIndex(
+                fields=["record_reference"],
+                name="audit_reference_trgm",
+                opclasses=["gin_trgm_ops"],
+            ),
+            GinIndex(
+                fields=["details"],
+                name="audit_details_trgm",
+                opclasses=["gin_trgm_ops"],
+            ),
         ]
 
     def __str__(self):
@@ -1122,6 +1208,12 @@ class StockReservation(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "expires_at"],
+                name="reservation_status_expiry_idx",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(quantity__gt=0),
@@ -1205,6 +1297,12 @@ class StockAdjustment(models.Model):
 
     class Meta:
         ordering = ["-requested_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "requested_at"],
+                name="adj_status_requested_idx",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.material.code} {self.delta:+}"
@@ -1233,6 +1331,12 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["recipient", "read_at"],
+                name="notif_recipient_unread_idx",
+            ),
+        ]
 
     def __str__(self):
         return self.title

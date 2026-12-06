@@ -2,40 +2,69 @@
 {% load static %}
 
 {% block title %}Audit trail | Sample Project{% endblock %}
-{% block page_css %}<link rel="stylesheet" href="{% static 'css/operational.css' %}">{% endblock %}
 
 {% block content %}
-<div class="page-head"><div><h1>Audit trail</h1><p>Append-only operational events with actor, role, status and correlation context.</p></div></div>
+<div class="page-head">
+  <div>
+    <h1>Audit trail</h1>
+    <p>Append-only operational events with actor, role, status and correlation context.</p>
+  </div>
+</div>
+
+{% include "operations/partials/operations_tabs.html" %}
+
 <section class="panel">
-  <div class="panel-head"><h2>Search</h2></div>
-  <div class="panel-body">
-    <form method="get" class="filter-bar">
-      <label>Search <input class="input" name="q" value="{{ query }}" placeholder="reference, action or details"></label>
-      <label>Event <input class="input" name="event" value="{{ event }}" placeholder="e.g. delivery.accepted"></label>
-      <button class="btn btn-primary" type="submit">Filter</button>
+  <div class="panel-head filter-panel-head">
+    <form method="get" class="audit-filter-toolbar" role="search" aria-label="Filter audit events">
+      <div class="filter-field filter-search">
+        <label for="audit-q">Search</label>
+        <input class="input" id="audit-q" name="q" value="{{ query }}" placeholder="reference, action or details">
+      </div>
+      <div class="filter-field">
+        <label for="audit-event">Event</label>
+        <select class="input" id="audit-event" name="event">
+          <option value="">All events</option>
+          {% for choice in event_choices %}
+            <option value="{{ choice }}"{% if event == choice %} selected{% endif %}>{{ choice }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="filter-field">
+        <label for="audit-from">From</label>
+        <input class="input" id="audit-from" type="date" name="date_from" value="{{ date_from }}">
+      </div>
+      <div class="filter-field">
+        <label for="audit-to">To</label>
+        <input class="input" id="audit-to" type="date" name="date_to" value="{{ date_to }}">
+      </div>
+      <div class="filter-actions">
+        <button class="btn btn-primary" type="submit">Apply filters</button>
+        {% if query or event or date_from or date_to %}
+          <a class="btn btn-ghost" href="{% url 'audit_log' %}">Clear</a>
+        {% endif %}
+      </div>
     </form>
   </div>
-</section>
-<section class="panel mt">
-  <div class="panel-head"><h2>{{ page_obj.paginator.count }} event{{ page_obj.paginator.count|pluralize }}</h2></div>
   <div class="panel-body">
-    <table>
-      <thead><tr><th>Time</th><th>Event</th><th>Reference</th><th>Actor</th><th>Status</th><th>Details</th></tr></thead>
-      <tbody>
-        {% for entry in page_obj.object_list %}
-          <tr>
-            <td>{{ entry.created_at|date:"Y-m-d H:i:s" }}</td>
-            <td class="mono">{{ entry.event|default:entry.action }}</td>
-            <td class="mono">{{ entry.record_reference }}</td>
-            <td>{{ entry.actor|default:"system" }}{% if entry.actor_role %}<br><span class="hint">{{ entry.actor_role }}</span>{% endif %}</td>
-            <td>{% if entry.old_status or entry.new_status %}{{ entry.old_status|default:"—" }} → {{ entry.new_status|default:"—" }}{% else %}—{% endif %}</td>
-            <td>{{ entry.details|truncatechars:120 }}</td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="6">No audit events match.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Time</th><th>Event</th><th>Reference</th><th>Actor</th><th>Status</th><th>Details</th></tr></thead>
+        <tbody>
+          {% for entry in page_obj.object_list %}
+            <tr>
+              <td class="timestamp-cell">{{ entry.created_at|date:"Y-m-d H:i:s" }}</td>
+              <td class="mono">{{ entry.event|default:entry.action }}</td>
+              <td class="mono">{{ entry.record_reference }}</td>
+              <td>{{ entry.actor|default:"system" }}{% if entry.actor_role %}<br><span class="hint">{{ entry.actor_role }}</span>{% endif %}</td>
+              <td>{% if entry.old_status or entry.new_status %}{{ entry.old_status|default:"—" }} → {{ entry.new_status|default:"—" }}{% else %}—{% endif %}</td>
+              <td>{{ entry.details|truncatechars:120 }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="6">No audit events match.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
     {% include "operations/partials/pagination.html" with page_obj=page_obj %}
   </div>
 </section>

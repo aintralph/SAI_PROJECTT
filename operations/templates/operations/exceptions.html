@@ -5,7 +5,8 @@
 {% block page_css %}<link rel="stylesheet" href="{% static 'css/operational.css' %}">{% endblock %}
 
 {% block content %}
-<div class="page-head"><div><h1>Exception centre</h1><p>Every blocked or deferred record should be visible here with an owner and a next action.</p></div></div>
+<div class="page-head"><div><h1>Exceptions</h1><p>Every blocked or deferred record should be visible here with an owner and a next action.</p></div></div>
+{% include "operations/partials/operations_tabs.html" %}
 <section class="panel">
   <div class="panel-head"><h2>{{ items|length }} open exception{{ items|length|pluralize }}</h2></div>
   <div class="panel-body">

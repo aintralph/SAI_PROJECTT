@@ -1,23 +1,24 @@
 <div class="need-form" data-need-form data-count-units="{{ form.count_unit_values }}">
+  {% with selected_type=form.item_type.value|default:"standard" %}
   <fieldset class="choice-group" data-need-type-choices>
     <legend>Material type</legend>
     <div class="choice-grid">
-      <label class="choice-card{% if form.item_type.value == 'standard' %} is-selected{% endif %}">
+      <label class="choice-card{% if selected_type == 'standard' %} is-selected{% endif %}">
         <input
           type="radio"
           name="item_type"
           value="standard"
-          {% if form.item_type.value == "standard" %}checked{% endif %}
+          {% if selected_type == "standard" %}checked{% endif %}
         >
         <span class="choice-title">Standard material</span>
         <span class="choice-copy">Select an existing catalog material with its code and unit.</span>
       </label>
-      <label class="choice-card{% if form.item_type.value == 'non_standard' %} is-selected{% endif %}">
+      <label class="choice-card{% if selected_type == 'non_standard' %} is-selected{% endif %}">
         <input
           type="radio"
           name="item_type"
           value="non_standard"
-          {% if form.item_type.value == "non_standard" %}checked{% endif %}
+          {% if selected_type == "non_standard" %}checked{% endif %}
         >
         <span class="choice-title">Non-standard material</span>
         <span class="choice-copy">Describe a new material without a SAP code and enter its unit.</span>
@@ -28,13 +29,11 @@
     {% endif %}
   </fieldset>
 
-  {% with selected_type=form.item_type.value %}
     <div
       class="need-type-fields"
       data-need-type-fields="standard"
       {% if selected_type != "standard" %}hidden{% endif %}
     >
-      <h2 class="step-title">Standard material</h2>
       <fieldset
         class="step-fields"
         data-need-branch-fields="standard"
@@ -46,8 +45,8 @@
           {% if form.material.errors %}
             <div class="err" id="{{ form.material.id_for_label }}-error">{% for error in form.material.errors %}{{ error }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</div>
           {% endif %}
-          <p class="hint" id="{{ form.material.id_for_label }}-help">Search by material code or name, or scroll the list. The selected material supplies the unit.</p>
-          <p class="hint">SAP code is managed by the material master; it is not typed here.</p>
+          <p class="hint" id="{{ form.material.id_for_label }}-help">Search by material code or name. The selected material supplies the unit.</p>
+          <p class="hint" data-material-stock>Select a material to see stock on hand.</p>
         </div>
       </fieldset>
     </div>
@@ -57,7 +56,6 @@
       data-need-type-fields="non_standard"
       {% if selected_type != "non_standard" %}hidden{% endif %}
     >
-      <h2 class="step-title">Non-standard material</h2>
       <div class="alert">
         <span>
           <b>Non-standard item.</b> No SAP material code exists for this item. Describe the material and enter its unit.
@@ -79,7 +77,6 @@
       data-need-shared-block
       {% if selected_type != "standard" and selected_type != "non_standard" %}hidden{% endif %}
     >
-      <h2 class="step-title">Need details</h2>
       <fieldset
         class="step-fields"
         data-need-shared-fields
@@ -108,5 +105,8 @@
       >Submit need</button>
       <a class="btn btn-ghost" href="{{ cancel_url }}">Cancel</a>
     </div>
+  <noscript>
+    <p class="hint">JavaScript is off. You can still submit a standard request; enable JavaScript to switch to a non-standard item.</p>
+  </noscript>
   {% endwith %}
 </div>

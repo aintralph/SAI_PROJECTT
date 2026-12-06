@@ -32,6 +32,9 @@ class OperationalPageSmokeTests(TestCase):
         cls.site = make_user("smoke_site", "procurement-site-lead", cls.department)
         cls.strategic = make_user("smoke_strategic", "procurement-strategic-lead", cls.department)
         cls.sic = make_user("smoke_sic", "sic-stockroom-gr-creator", cls.department)
+        cls.stockroom_lead = make_user(
+            "smoke_stockroom_lead", "stockroom-lead", cls.department
+        )
         cls.dct = make_user("smoke_dct", "dct", cls.department)
         cls.accounting = make_user("smoke_accounting", "accounting-finance", cls.department)
 
@@ -91,6 +94,7 @@ class OperationalPageSmokeTests(TestCase):
             (self.site, ["dashboard", "records:requests", "records:quotations", "records:orders"]),
             (self.strategic, ["dashboard", "records:requests", "records:quotations", "records:orders"]),
             (self.sic, ["dashboard", "records:requests", "records:orders", "records:deliveries", "records:stock", "records:issues"]),
+            (self.stockroom_lead, ["dashboard", "records:requests", "records:orders", "records:deliveries", "records:stock", "records:issues"]),
             (self.dct, ["dashboard", "records:orders", "records:deliveries", "records:invoices"]),
             (self.accounting, ["dashboard", "records:orders", "records:invoices"]),
         ]
@@ -103,6 +107,20 @@ class OperationalPageSmokeTests(TestCase):
                     url = reverse("records", args=[url_name.split(":", 1)[1]])
                 with self.subTest(user=user.username, url=url):
                     self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_records_home_uses_the_role_default_record_type(self):
+        self.client.force_login(self.enduser)
+        self.assertRedirects(
+            self.client.get(reverse("records_home")),
+            reverse("records", args=["needs"]),
+            fetch_redirect_response=False,
+        )
+        self.client.force_login(self.accounting)
+        self.assertRedirects(
+            self.client.get(reverse("records_home")),
+            reverse("records", args=["invoices"]),
+            fetch_redirect_response=False,
+        )
 
     def test_detail_pages_render_with_action_forms(self):
         self._get(

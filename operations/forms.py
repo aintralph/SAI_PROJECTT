@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django import forms
+from django.utils import timezone
 
 from .models import (
     Attachment,
@@ -92,6 +93,8 @@ class MaterialUnitSelect(forms.Select):
         material = getattr(value, "instance", None)
         if material is not None:
             option["attrs"]["data-unit"] = material.unit
+            option["attrs"]["data-stock"] = str(material.stock_on_hand)
+            option["attrs"]["data-reorder"] = str(material.reorder_level)
         return option
 
 
@@ -177,6 +180,12 @@ class MaterialNeedForm(forms.ModelForm):
             raise forms.ValidationError("Quantity must be greater than zero.")
         return quantity
 
+    def clean_needed_by(self):
+        needed_by = self.cleaned_data["needed_by"]
+        if needed_by is not None and needed_by < timezone.localdate():
+            raise forms.ValidationError("Required-by date cannot be in the past.")
+        return needed_by
+
     def clean(self):
         cleaned = super().clean()
         item_type = cleaned.get("item_type")
@@ -228,7 +237,7 @@ class PurchaseRequestForm(forms.ModelForm):
         model = PurchaseRequest
         fields = ["material_need", "sap_pr_number", "decision_notes"]
         labels = {
-            "sap_pr_number": "PR reference (typed manually, optional)",
+            "sap_pr_number": "PR reference (optional)",
             "decision_notes": "Notes / remarks",
         }
 
@@ -241,7 +250,7 @@ class PurchaseRequestForm(forms.ModelForm):
         self.fields["material_need"].label_from_instance = _need_label
         self.fields["sap_pr_number"].required = False
         self.fields["sap_pr_number"].help_text = (
-            "Enter the request reference from the source system, or leave blank."
+            "Filled from SAP when connected; leave blank otherwise."
         )
         self.fields["decision_notes"].required = False
 
@@ -297,6 +306,8 @@ class QuotationForm(forms.ModelForm):
             "supplier",
             "unit_price",
             "total_amount",
+            "currency",
+            "valid_until",
             "lead_time_days",
             "payment_terms",
             "warranty",
@@ -307,12 +318,15 @@ class QuotationForm(forms.ModelForm):
             "supplier": "Supplier",
             "unit_price": "Unit price",
             "total_amount": "Total amount",
+            "currency": "Currency",
+            "valid_until": "Quote valid until",
             "lead_time_days": "Lead time (days)",
             "payment_terms": "Payment terms",
             "warranty": "Warranty",
             "score": "Weighted score (optional)",
             "notes": "Notes",
         }
+        widgets = {"valid_until": forms.DateInput(attrs={"type": "date"})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -327,6 +341,14 @@ class QuotationForm(forms.ModelForm):
         self.fields["warranty"].required = False
         self.fields["score"].required = False
         self.fields["notes"].required = False
+        self.fields["valid_until"].required = False
+        self.fields["currency"].initial = self.fields["currency"].initial or "USD"
+
+    def clean_valid_until(self):
+        value = self.cleaned_data.get("valid_until")
+        if value is not None and value < timezone.localdate():
+            raise forms.ValidationError("The quote validity date cannot be in the past.")
+        return value
 
     def clean_unit_price(self):
         value = self.cleaned_data["unit_price"]
@@ -413,7 +435,7 @@ class PurchaseOrderForm(forms.ModelForm):
             "amount_override_reason",
         ]
         labels = {
-            "sap_po_number": "PO reference (typed manually, optional)",
+            "sap_po_number": "PO reference (optional)",
         }
 
     def __init__(self, *args, **kwargs):
@@ -430,7 +452,7 @@ class PurchaseOrderForm(forms.ModelForm):
         self.fields["quotation"].label_from_instance = _quotation_label
         self.fields["sap_po_number"].required = False
         self.fields["sap_po_number"].help_text = (
-            "Enter the purchase order reference from the source system, or leave blank."
+            "Filled from SAP when connected; leave blank otherwise."
         )
 
     def clean(self):
@@ -633,6 +655,41 @@ class InvoiceForm(forms.ModelForm):
         return cleaned
 
 
+class InvoiceCorrectionForm(forms.Form):
+    invoice_number = forms.CharField(label="Supplier invoice number", max_length=80)
+    invoice_date = forms.DateField(
+        label="Invoice date",
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    quantity_invoiced = forms.DecimalField(
+        label="Quantity invoiced",
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+    )
+    amount = forms.DecimalField(
+        label="Invoice amount",
+        max_digits=12,
+        decimal_places=2,
+    )
+    remarks = forms.CharField(
+        label="Correction notes",
+        widget=forms.Textarea(attrs={"rows": 2}),
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+    def clean_amount(self):
+        amount = self.cleaned_data["amount"]
+        if amount < 0:
+            raise forms.ValidationError("The invoice amount cannot be negative.")
+        return amount
+
+
 class AccountingReviewForm(forms.Form):
     """Accounting records one of four outcomes."""
     OUTCOME_CHOICES = [
@@ -749,10 +806,18 @@ class AcknowledgeIssueForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 2}),
         required=False,
     )
+    quantity_disputed = forms.DecimalField(
+        label="Disputed quantity (leave blank for the full issue)",
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        min_value=0,
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         _style(self.fields["remark"])
+        _style(self.fields["quantity_disputed"])
 
     def clean(self):
         cleaned = super().clean()
@@ -822,6 +887,25 @@ class ReasonForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         _style(self.fields["reason"])
+
+
+class CancelIssueForm(forms.Form):
+    reason = forms.CharField(
+        label="Reason",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    restore_stock = forms.ChoiceField(
+        label="Stock treatment",
+        choices=[
+            ("yes", "Return the issued quantity to stock"),
+            ("no", "Write off the issued quantity (do not restore stock)"),
+        ],
+        initial="yes",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
 
 
 class OptionalReasonForm(forms.Form):
@@ -932,6 +1016,22 @@ class DeliveryReturnForm(forms.Form):
     reason = forms.CharField(
         label="Return reason",
         widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _style_all(self)
+
+
+class RejectionDispositionForm(forms.Form):
+    disposition = forms.ChoiceField(
+        label="Rejected quantity disposition",
+        choices=Delivery.RejectionDisposition.choices,
+    )
+    notes = forms.CharField(
+        label="Disposition notes",
+        widget=forms.Textarea(attrs={"rows": 3}),
+        required=False,
     )
 
     def __init__(self, *args, **kwargs):

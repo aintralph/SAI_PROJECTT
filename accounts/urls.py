@@ -6,6 +6,7 @@ from . import views
 urlpatterns = [
     path("login/", views.ProjectLoginView.as_view(), name="login"),
     path("profile/", views.profile, name="profile"),
+    path("settings/", views.settings, name="settings"),
     path("administration/", views.system_admin_dashboard, name="system_admin_dashboard"),
     path("administration/accounts/", views.system_admin_accounts, name="system_admin_accounts"),
     path("administration/accounts/create/", views.system_admin_account_create, name="system_admin_account_create"),

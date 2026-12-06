@@ -45,6 +45,53 @@ CAPABILITIES = (
     "acknowledge_compliance",
 )
 
+CAPABILITY_LABELS = {
+    "manage_users": "Manage accounts",
+    "view_audit": "View audit trail",
+    "view_needs_own": "View own material needs",
+    "create_need": "Create material requests",
+    "acknowledge_issue": "Acknowledge issued items",
+    "close_need": "Close material needs",
+    "cancel_need": "Cancel material needs",
+    "reopen_need": "Reopen material needs",
+    "prepare_pr": "Prepare purchase requests",
+    "record_pr_reference": "Record PR references",
+    "record_pr_decision": "Decide purchase requests",
+    "revise_request": "Revise purchase requests",
+    "cancel_request": "Cancel purchase requests",
+    "manage_quotations": "Manage quotations",
+    "record_po_reference": "Record PO references",
+    "review_po": "First-review purchase orders",
+    "approve_po": "Approve purchase orders",
+    "revise_order": "Revise purchase orders",
+    "cancel_order": "Cancel purchase orders",
+    "record_delivery": "Record deliveries",
+    "record_gr": "Record goods receipts",
+    "manage_stock": "Manage stock",
+    "record_issue": "Record issues",
+    "inspect_delivery": "Inspect deliveries",
+    "return_delivery": "Return deliveries",
+    "resolve_issue_dispute": "Resolve issue disputes",
+    "cancel_issue": "Cancel issues",
+    "approve_stock_adjustment": "Approve stock adjustments",
+    "log_invoice": "Log invoices",
+    "record_handoff": "Hand off invoices",
+    "review_invoice": "Review invoices",
+    "reopen_invoice": "Reopen invoices",
+    "cancel_invoice": "Cancel invoices",
+    "approve_invoice_payment": "Approve invoice payments",
+    "mark_invoice_paid": "Mark invoices paid",
+    "manage_sap": "Manage SAP queue",
+    "view_sap_queue": "View SAP queue",
+    "export_records": "Export records",
+    "view_exceptions": "View exceptions",
+    "manage_attachments": "Manage attachments",
+    "manage_client_decisions": "Manage client decisions",
+    "request_ai_review": "Request AI review",
+    "decide_ai_review": "Decide AI review",
+    "acknowledge_compliance": "Acknowledge preflight checks",
+}
+
 ROLES = [
     {
         "slug": "system-administrator",
@@ -267,6 +314,10 @@ def all_slugs():
 def capabilities_for(slug):
     role = role_by_slug(slug)
     return tuple(role["capabilities"]) if role is not None else ()
+
+
+def capability_label(slug):
+    return CAPABILITY_LABELS.get(slug, slug.replace("_", " ").capitalize())
 
 
 def validate_roles():

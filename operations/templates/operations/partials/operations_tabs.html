@@ -1,0 +1,16 @@
+{% with current=request.resolver_match.url_name %}
+<nav class="workspace-tabs" aria-label="Operations views">
+  {% if can_view_exceptions %}
+  <a class="workspace-tab{% if current == 'exceptions' %} on{% endif %}" href="{% url 'exceptions' %}"{% if current == 'exceptions' %} aria-current="page"{% endif %}>Exceptions</a>
+  {% endif %}
+  {% if can_view_sap %}
+  <a class="workspace-tab{% if current == 'sap_queue' %} on{% endif %}" href="{% url 'sap_queue' %}"{% if current == 'sap_queue' %} aria-current="page"{% endif %}>SAP postings</a>
+  {% endif %}
+  {% if can_manage_decisions %}
+  <a class="workspace-tab{% if current == 'client_decisions' %} on{% endif %}" href="{% url 'client_decisions' %}"{% if current == 'client_decisions' %} aria-current="page"{% endif %}>Client decisions</a>
+  {% endif %}
+  {% if can_view_audit and not is_system_administrator and not is_django_superuser %}
+  <a class="workspace-tab{% if current == 'audit_log' %} on{% endif %}" href="{% url 'audit_log' %}"{% if current == 'audit_log' %} aria-current="page"{% endif %}>Audit</a>
+  {% endif %}
+</nav>
+{% endwith %}

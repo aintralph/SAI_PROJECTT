@@ -1,0 +1,8 @@
+{% with current=request.resolver_match.url_name %}
+<nav class="workspace-tabs" aria-label="Administration views">
+  <a class="workspace-tab{% if current == 'system_admin_dashboard' %} on{% endif %}" href="{% url 'system_admin_dashboard' %}"{% if current == 'system_admin_dashboard' %} aria-current="page"{% endif %}>Overview</a>
+  <a class="workspace-tab{% if current == 'system_admin_accounts' or current == 'system_admin_account_create' or current == 'system_admin_account_edit' %} on{% endif %}" href="{% url 'system_admin_accounts' %}"{% if current == 'system_admin_accounts' %} aria-current="page"{% endif %}>Accounts</a>
+  <a class="workspace-tab{% if current == 'system_admin_role_groups' %} on{% endif %}" href="{% url 'system_admin_role_groups' %}"{% if current == 'system_admin_role_groups' %} aria-current="page"{% endif %}>Role groups</a>
+  <a class="workspace-tab{% if current == 'system_admin_audit_log' %} on{% endif %}" href="{% url 'system_admin_audit_log' %}"{% if current == 'system_admin_audit_log' %} aria-current="page"{% endif %}>Audit</a>
+</nav>
+{% endwith %}

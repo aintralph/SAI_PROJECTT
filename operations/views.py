@@ -1,10 +1,14 @@
+from datetime import timedelta
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import F
+from django.db.models import F, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_POST, require_http_methods
 
 from accounts.roles import role_by_slug
@@ -28,6 +32,7 @@ from .forms import (
     QuotationForm,
     QuotationSelectionForm,
     StockAdjustmentForm,
+    StockAdjustmentRequestForm,
 )
 from .models import (
     AIReview,
@@ -43,11 +48,13 @@ from .models import (
     PurchaseRequest,
     Quotation,
     SapPosting,
+    StockAdjustment,
 )
 from .units import format_quantity
 from .modules import (
     MODULES,
     ROLE_LABELS,
+    default_module_for_user,
     modules_for_user,
     role_slugs_for_user,
 )
@@ -211,11 +218,14 @@ def _hardening_actions(request, module, obj):
             PurchaseOrder.Status.CANCELLED,
             PurchaseOrder.Status.SUPERSEDED,
             PurchaseOrder.Status.DELIVERED,
-            PurchaseOrder.Status.PARTIALLY_DELIVERED,
         }:
             actions.append(
                 {
-                    "label": "Cancel order",
+                    "label": (
+                        "Close remaining quantity"
+                        if obj.status == PurchaseOrder.Status.PARTIALLY_DELIVERED
+                        else "Cancel order"
+                    ),
                     "url": reverse("order_cancel", args=[obj.reference]),
                 }
             )
@@ -254,6 +264,17 @@ def _hardening_actions(request, module, obj):
                 {
                     "label": "Return to supplier",
                     "url": reverse("delivery_return", args=[obj.reference]),
+                }
+            )
+        if (
+            has_capability(request.user, "inspect_delivery")
+            and obj.quantity_rejected > 0
+            and not obj.rejection_disposition
+        ):
+            actions.append(
+                {
+                    "label": "Record rejected quantity disposition",
+                    "url": reverse("delivery_disposition", args=[obj.reference]),
                 }
             )
     elif module == "issues":
@@ -344,57 +365,66 @@ def _hardening_actions(request, module, obj):
 # Dashboard
 # ---------------------------------------------------------------------------
 
-def _awaiting_count(user, role_slugs):
+def _task_meta(obj):
+    due = getattr(obj, "needed_by", None)
+    if due:
+        days = (due - timezone.localdate()).days
+        if days < 0:
+            return f"Overdue by {abs(days)} day{'s' if abs(days) != 1 else ''}", "danger"
+        if days == 0:
+            return "Due today", "warn"
+        if days <= 3:
+            return f"Due in {days} day{'s' if days != 1 else ''}", "warn"
+        return f"Due {due:%d %b}", ""
+    created = (
+        getattr(obj, "created_at", None)
+        or getattr(obj, "requested_at", None)
+        or getattr(obj, "issued_at", None)
+    )
+    if created:
+        return f"Created {timezone.localtime(created):%d %b}", ""
+    return "", ""
+
+
+def _work_items(user, role_slugs):
+    """Return (actionable items, total count) for the user's current role."""
+    items = []
     total = 0
-    if "pr-creator" in role_slugs:
-        total += scope_queryset(
-            user, "needs", MaterialNeed.objects.filter(status=MaterialNeed.Status.OPEN)
-        ).count()
-    if "odm" in role_slugs:
-        total += PurchaseRequest.objects.filter(
-            status=PurchaseRequest.Status.PENDING_ODM
-        ).count()
-    if "procurement-specialist" in role_slugs:
-        total += PurchaseRequest.objects.filter(
-            status=PurchaseRequest.Status.APPROVED,
-            purchase_orders__isnull=True,
-        ).count()
-    if "procurement-site-lead" in role_slugs:
-        total += PurchaseOrder.objects.filter(
-            status=PurchaseOrder.Status.SITE_REVIEW
-        ).count()
-    if "procurement-strategic-lead" in role_slugs:
-        total += PurchaseOrder.objects.filter(
-            status=PurchaseOrder.Status.STRATEGIC_APPROVAL
-        ).count()
-    if "sic-stockroom-gr-creator" in role_slugs:
-        total += PurchaseOrder.objects.filter(
-            status__in=[
-                PurchaseOrder.Status.APPROVED,
-                PurchaseOrder.Status.PARTIALLY_DELIVERED,
-            ]
-        ).count()
-    if "dct" in role_slugs:
-        total += Invoice.objects.filter(status=Invoice.Status.LOGGED).count()
-    if "accounting-finance" in role_slugs:
-        total += Invoice.objects.filter(status=Invoice.Status.HANDED_OFF).count()
-    if "enduser-maintenance-lead" in role_slugs:
-        total += scope_queryset(
-            user,
-            "issues",
-            IssueSlip.objects.filter(status=IssueSlip.Status.ISSUED),
-        ).count()
-    return total
 
-
-def _build_queue(user, role_slugs):
-    queue = []
-
-    def add(module, queryset, subtitle):
+    def add(
+        module,
+        queryset,
+        subtitle,
+        action_label="Review",
+        title_getter=None,
+        url_builder=None,
+    ):
+        nonlocal total
+        total += queryset.count()
         for item in queryset[:5]:
-            reference = item.reference if hasattr(item, "reference") else item.code
-            if module and module_access_for_user(user, module):
-                queue.append({"title": reference, "subtitle": subtitle})
+            reference = (
+                title_getter(item)
+                if title_getter is not None
+                else getattr(item, "reference", None) or getattr(item, "code", "")
+            )
+            if not reference:
+                continue
+            meta, tone = _task_meta(item)
+            items.append(
+                {
+                    "module": module,
+                    "title": reference,
+                    "subtitle": subtitle,
+                    "meta": meta,
+                    "tone": tone,
+                    "url": (
+                        url_builder(item)
+                        if url_builder is not None
+                        else reverse("need_detail", args=[module, reference])
+                    ),
+                    "action_label": action_label,
+                }
+            )
 
     if "pr-creator" in role_slugs:
         add(
@@ -402,15 +432,33 @@ def _build_queue(user, role_slugs):
             scope_queryset(
                 user,
                 "needs",
-                MaterialNeed.objects.filter(status=MaterialNeed.Status.OPEN),
+                MaterialNeed.objects.filter(status=MaterialNeed.Status.OPEN).order_by(
+                    "needed_by", "created_at"
+                ),
             ),
             "Material need available for request preparation",
+            "Prepare request",
+        )
+        add(
+            "requests",
+            PurchaseRequest.objects.filter(
+                created_by=user,
+                status__in=[
+                    PurchaseRequest.Status.RETURNED,
+                    PurchaseRequest.Status.REJECTED,
+                ],
+            ),
+            "Purchase request returned for revision",
+            "Revise request",
         )
     if "odm" in role_slugs:
         add(
             "requests",
-            PurchaseRequest.objects.filter(status=PurchaseRequest.Status.PENDING_ODM),
+            PurchaseRequest.objects.filter(
+                status=PurchaseRequest.Status.PENDING_ODM
+            ),
             "Purchase request awaiting your decision",
+            "Decide",
         )
     if "procurement-specialist" in role_slugs:
         add(
@@ -420,18 +468,34 @@ def _build_queue(user, role_slugs):
                 purchase_orders__isnull=True,
             ),
             "Approved request ready for quotation / order",
+            "Prepare order",
+        )
+        add(
+            "orders",
+            PurchaseOrder.objects.filter(
+                status__in=[
+                    PurchaseOrder.Status.DRAFT,
+                    PurchaseOrder.Status.REJECTED,
+                ]
+            ),
+            "Order returned for revision",
+            "Revise order",
         )
     if "procurement-site-lead" in role_slugs:
         add(
             "orders",
             PurchaseOrder.objects.filter(status=PurchaseOrder.Status.SITE_REVIEW),
             "Purchase order awaiting your first review",
+            "Review",
         )
     if "procurement-strategic-lead" in role_slugs:
         add(
             "orders",
-            PurchaseOrder.objects.filter(status=PurchaseOrder.Status.STRATEGIC_APPROVAL),
+            PurchaseOrder.objects.filter(
+                status=PurchaseOrder.Status.STRATEGIC_APPROVAL
+            ),
             "Purchase order awaiting your final approval",
+            "Approve",
         )
     if "sic-stockroom-gr-creator" in role_slugs:
         add(
@@ -443,18 +507,21 @@ def _build_queue(user, role_slugs):
                 ]
             ),
             "Approved order awaiting a delivery record",
+            "Record delivery",
         )
     if "dct" in role_slugs:
         add(
             "invoices",
             Invoice.objects.filter(status=Invoice.Status.LOGGED),
             "Invoice awaiting handoff to Accounting",
+            "Hand off",
         )
     if "accounting-finance" in role_slugs:
         add(
             "invoices",
             Invoice.objects.filter(status=Invoice.Status.HANDED_OFF),
             "Invoice awaiting your review",
+            "Review",
         )
     if "enduser-maintenance-lead" in role_slugs:
         add(
@@ -465,8 +532,48 @@ def _build_queue(user, role_slugs):
                 IssueSlip.objects.filter(status=IssueSlip.Status.ISSUED),
             ),
             "Issue slip awaiting your acknowledgement",
+            "Acknowledge",
         )
-    return queue[:10]
+    if "stockroom-lead" in role_slugs:
+        add(
+            "deliveries",
+            Delivery.objects.filter(status=Delivery.Status.PENDING_INSPECTION),
+            "Delivery awaiting your inspection",
+            "Inspect",
+        )
+        add(
+            "issues",
+            IssueSlip.objects.filter(status=IssueSlip.Status.DISPUTED),
+            "Issue dispute awaiting resolution",
+            "Resolve",
+        )
+        add(
+            "stock",
+            StockAdjustment.objects.filter(status=StockAdjustment.Status.PENDING),
+            "Stock adjustment awaiting approval",
+            "Approve",
+            title_getter=lambda item: f"ADJ-{item.pk}",
+            url_builder=lambda item: reverse(
+                "stock_adjustment_detail", args=[item.pk]
+            ),
+        )
+    return items[:10], total
+
+
+def _awaiting_count(user, role_slugs):
+    return _work_items(user, role_slugs)[1]
+
+
+NEW_ACTION_LABELS = {
+    "needs": "New request",
+    "requests": "New purchase request",
+    "quotations": "New quotation",
+    "orders": "New purchase order",
+    "deliveries": "Record delivery",
+    "issues": "Record issue",
+    "invoices": "Log invoice",
+    "stock": "Request stock adjustment",
+}
 
 
 @login_required
@@ -491,19 +598,13 @@ def dashboard(request):
             if role_definition:
                 description = role_definition["purpose"]
 
-    open_needs = None
-    if "needs" in accessible:
-        open_needs = scope_queryset(
-            request.user,
-            "needs",
-            MaterialNeed.objects.filter(status=MaterialNeed.Status.OPEN),
-        ).count()
-
-    delivered = None
-    if "deliveries" in accessible:
-        delivered = scope_queryset(
-            request.user, "deliveries", Delivery.objects.all()
-        ).count()
+    work_cache_key = f"sia:work-items:{request.user.pk}:{','.join(role_slugs)}"
+    cached_work = cache.get(work_cache_key)
+    if cached_work is None:
+        work_items, action_count = _work_items(request.user, role_slugs)
+        cache.set(work_cache_key, (work_items, action_count), 20)
+    else:
+        work_items, action_count = cached_work
 
     stock_alerts = None
     if "stock" in accessible:
@@ -511,51 +612,59 @@ def dashboard(request):
             stock_on_hand__lte=F("reorder_level")
         ).count()
 
-    metrics = [
-        {
-            "label": "Open needs",
-            "value": open_needs,
-            "unit": "records",
-            "source": "From material needs" if open_needs is not None else "Not available for your role",
-        },
-        {
-            "label": "Awaiting my action",
-            "value": _awaiting_count(request.user, role_slugs),
-            "unit": "records",
-            "source": "Based on your role",
-        },
-        {
-            "label": "Delivered",
-            "value": delivered,
-            "unit": "records",
-            "source": "From recorded receipts" if delivered is not None else "Not available for your role",
-        },
-        {
-            "label": "Stock alerts",
-            "value": stock_alerts,
-            "unit": "items",
-            "source": "At or below reorder level" if stock_alerts is not None else "Not available for your role",
-        },
-    ]
-
-    action_module = next((m for m in modules if m["access"] == "act"), None)
-    primary_action = (
-        {"label": "Open " + action_module["label"], "url": action_module["url"]}
-        if action_module
-        else {"label": "Dashboard", "url": request.path}
+    focus_module = next(
+        (m for m in modules if m["access"] == "act"),
+        modules[0] if modules else None,
     )
+    recent_columns = []
+    recent_rows = []
+    if focus_module is not None:
+        recent_columns = _MODULE_COLUMNS.get(focus_module["key"], [])
+        row_context = _module_row_context(request.user)
+        recent_rows = [
+            _row_for_module(focus_module["key"], obj, row_context)
+            for obj in _module_queryset(request.user, focus_module["key"])[:5]
+        ]
+
+    action_module = next(
+        (
+            m
+            for m in modules
+            if m["access"] == "act" and can_create_module(request.user, m["key"])
+        ),
+        None,
+    )
+    if action_module is not None:
+        primary_action = {
+            "label": NEW_ACTION_LABELS.get(action_module["key"], "New record"),
+            "url": reverse("form_page", args=[action_module["key"]]),
+        }
+    else:
+        review_module = next(
+            (m for m in modules if m["access"] == "act"),
+            modules[0] if modules else None,
+        )
+        primary_action = (
+            {
+                "label": f"Review {review_module['label'].lower()}",
+                "url": review_module["url"],
+            }
+            if review_module is not None
+            else None
+        )
 
     return render(request, "operations/dashboard.html", {
         "role": role,
         "role_description": description,
         "records_connected": True,
-        "metrics": metrics,
-        "modules": modules,
-        "module_count": len(modules),
-        "queue": _build_queue(request.user, role_slugs),
-        "status": {"source": "PostgreSQL", "last_sync": "Not applicable - live query"},
+        "work_items": work_items,
+        "action_count": action_count,
+        "stock_alerts": stock_alerts,
+        "recent_module": focus_module,
+        "recent_columns": recent_columns,
+        "recent_rows": recent_rows,
         "crumb_parent": "Workspace",
-        "crumb_current": "Dashboard",
+        "crumb_current": "My work",
         "nav_modules": modules,
         "active_module": None,
         "primary_action": primary_action,
@@ -625,142 +734,268 @@ _MODULE_COLUMNS = {
 }
 
 
-def _rows_for_module(user, module_key):
+def _module_row_context(user):
+    roles = set(role_slugs_for_user(user))
+    return {
+        "user_id": user.pk,
+        "roles": roles,
+        "requests_access": module_access_for_user(user, "requests"),
+        "orders_access": module_access_for_user(user, "orders"),
+        "can_prepare_requests": has_all_capabilities(
+            user, "prepare_pr", "record_pr_reference"
+        ),
+    }
+
+
+def _need_reference_only(need, ctx):
+    """Mirror can_view_need without a per-row query."""
+
+    if need is None:
+        return True
+    roles = ctx["roles"]
+    if roles & {"odm", "procurement-specialist"}:
+        return False
+    if "enduser-maintenance-lead" in roles and need.created_by_id == ctx["user_id"]:
+        return False
+    if "pr-creator" in roles and need.status == MaterialNeed.Status.OPEN:
+        return False
+    return not (
+        ctx["can_prepare_requests"] and ctx["requests_access"] is not None
+    )
+
+
+def _module_queryset(user, module_key):
     if module_key == "needs":
-        queryset = scope_queryset(user, module_key, MaterialNeed.objects.all())
+        return scope_queryset(
+            user,
+            module_key,
+            MaterialNeed.objects.select_related("material"),
+        )
+    if module_key == "requests":
+        return scope_queryset(
+            user,
+            module_key,
+            PurchaseRequest.objects.select_related(
+                "material_need", "material_need__material"
+            ),
+        )
+    if module_key == "quotations":
+        return scope_queryset(
+            user, module_key, Quotation.objects.select_related("supplier")
+        )
+    if module_key == "orders":
+        return scope_queryset(
+            user,
+            module_key,
+            PurchaseOrder.objects.select_related(
+                "supplier",
+                "purchase_request__material_need",
+                "purchase_request__material_need__material",
+            ),
+        )
+    if module_key == "deliveries":
+        return scope_queryset(
+            user,
+            module_key,
+            Delivery.objects.select_related(
+                "purchase_order__purchase_request__material_need"
+            ),
+        )
+    if module_key == "stock":
+        return scope_queryset(user, module_key, Material.objects.all())
+    if module_key == "issues":
+        return scope_queryset(
+            user, module_key, IssueSlip.objects.select_related("material")
+        )
+    if module_key == "invoices":
+        return scope_queryset(user, module_key, Invoice.objects.all())
+    return MaterialNeed.objects.none()
+
+
+def _status_search_q(status_choices, query):
+    codes = [
+        code
+        for code, label in status_choices
+        if query in code or query in label.lower()
+    ]
+    return Q(status__in=codes) if codes else Q(pk__in=[])
+
+
+def _module_search_q(module_key, query):
+    """Translate the free-text row filter into a database predicate."""
+
+    if not query:
+        return Q()
+    q = query.lower()
+    if module_key == "needs":
+        return (
+            Q(reference__icontains=q)
+            | Q(item_type__icontains=q)
+            | Q(material__name__icontains=q)
+            | Q(material__code__icontains=q)
+            | _status_search_q(MaterialNeed.Status.choices, q)
+        )
+    if module_key == "requests":
+        return (
+            Q(reference__icontains=q)
+            | Q(material_need__reference__icontains=q)
+            | Q(sap_pr_number__icontains=q)
+            | _status_search_q(PurchaseRequest.Status.choices, q)
+        )
+    if module_key == "quotations":
+        condition = Q(reference__icontains=q) | Q(supplier__name__icontains=q)
+        if q == "yes":
+            condition |= Q(is_selected=True)
+        elif q == "no":
+            condition |= Q(is_selected=False)
+        return condition
+    if module_key == "orders":
+        return (
+            Q(reference__icontains=q)
+            | Q(supplier__name__icontains=q)
+            | _status_search_q(PurchaseOrder.Status.choices, q)
+        )
+    if module_key == "deliveries":
+        return (
+            Q(reference__icontains=q)
+            | Q(purchase_order__reference__icontains=q)
+            | Q(sap_gr_number__icontains=q)
+            | _status_search_q(Delivery.Status.choices, q)
+        )
+    if module_key == "stock":
+        condition = (
+            Q(code__icontains=q) | Q(name__icontains=q) | Q(unit__icontains=q)
+        )
+        if "non-standard" in q or "non standard" in q:
+            condition |= Q(is_non_standard=True)
+        return condition
+    if module_key == "issues":
+        return (
+            Q(reference__icontains=q)
+            | Q(material__name__icontains=q)
+            | Q(material__code__icontains=q)
+            | _status_search_q(IssueSlip.Status.choices, q)
+        )
+    if module_key == "invoices":
+        return (
+            Q(reference__icontains=q)
+            | Q(invoice_number__icontains=q)
+            | _status_search_q(Invoice.Status.choices, q)
+        )
+    return Q(pk__in=[])
+
+
+def _row_for_module(module_key, obj, ctx):
+    if module_key == "needs":
         return [
-            [
-                {"kind": "reference", "value": n.reference},
-                {"kind": "text", "value": n.item_type_label},
-                {"kind": "text", "value": str(n.material)},
-                {
-                    "kind": "number",
-                    "value": format_quantity(n.quantity, n.unit or n.material.unit),
-                },
-                {"kind": "text", "value": str(n.needed_by) if n.needed_by else "—"},
-                {"kind": "status", "value": n.get_status_display()},
-            ]
-            for n in queryset.select_related("material")
+            {"kind": "reference", "value": obj.reference},
+            {"kind": "text", "value": obj.item_type_label},
+            {"kind": "text", "value": str(obj.material)},
+            {
+                "kind": "number",
+                "value": format_quantity(obj.quantity, obj.unit or obj.material.unit),
+            },
+            {"kind": "text", "value": str(obj.needed_by) if obj.needed_by else "—"},
+            {"kind": "status", "value": obj.get_status_display()},
         ]
     if module_key == "requests":
-        queryset = scope_queryset(user, module_key, PurchaseRequest.objects.all())
         return [
-            [
-                {"kind": "reference", "value": pr.reference},
-                {
-                    "kind": "reference",
-                    "value": pr.material_need.reference,
-                    "module_key": "needs",
-                    "reference_only": not can_view_need(user, pr.material_need),
-                },
-                {
-                    "kind": "number",
-                    "value": format_quantity(
-                        pr.material_need.quantity,
-                        pr.material_need.unit or pr.material_need.material.unit,
-                    ),
-                },
-                {"kind": "text", "value": pr.sap_pr_number or "—"},
-                {"kind": "status", "value": pr.get_status_display()},
-            ]
-            for pr in queryset.select_related("material_need")
+            {"kind": "reference", "value": obj.reference},
+            {
+                "kind": "reference",
+                "value": obj.material_need.reference,
+                "module_key": "needs",
+                "reference_only": _need_reference_only(obj.material_need, ctx),
+            },
+            {
+                "kind": "number",
+                "value": format_quantity(
+                    obj.material_need.quantity,
+                    obj.material_need.unit or obj.material_need.material.unit,
+                ),
+            },
+            {"kind": "text", "value": obj.sap_pr_number or "—"},
+            {"kind": "status", "value": obj.get_status_display()},
         ]
     if module_key == "quotations":
-        queryset = scope_queryset(user, module_key, Quotation.objects.all())
         return [
-            [
-                {"kind": "reference", "value": q.reference},
-                {"kind": "text", "value": str(q.supplier)},
-                {"kind": "number", "value": str(q.total_amount)},
-                {"kind": "text", "value": "Yes" if q.is_selected else "No"},
-            ]
-            for q in queryset.select_related("supplier")
+            {"kind": "reference", "value": obj.reference},
+            {"kind": "text", "value": str(obj.supplier)},
+            {"kind": "number", "value": str(obj.total_amount)},
+            {"kind": "text", "value": "Yes" if obj.is_selected else "No"},
         ]
     if module_key == "orders":
-        queryset = scope_queryset(user, module_key, PurchaseOrder.objects.all())
         return [
-            [
-                {"kind": "reference", "value": po.reference},
-                {"kind": "text", "value": str(po.supplier)},
-                {
-                    "kind": "number",
-                    "value": format_quantity(
-                        po.purchase_request.material_need.quantity,
-                        po.purchase_request.material_need.unit
-                        or po.purchase_request.material_need.material.unit,
-                    ),
-                },
-                {"kind": "number", "value": str(po.total_amount)},
-                {"kind": "status", "value": po.get_status_display()},
-            ]
-            for po in queryset.select_related(
-                "supplier", "purchase_request__material_need"
-            )
+            {"kind": "reference", "value": obj.reference},
+            {"kind": "text", "value": str(obj.supplier)},
+            {
+                "kind": "number",
+                "value": format_quantity(
+                    obj.purchase_request.material_need.quantity,
+                    obj.purchase_request.material_need.unit
+                    or obj.purchase_request.material_need.material.unit,
+                ),
+            },
+            {"kind": "number", "value": str(obj.total_amount)},
+            {"kind": "status", "value": obj.get_status_display()},
         ]
     if module_key == "deliveries":
-        queryset = scope_queryset(user, module_key, Delivery.objects.all())
         return [
-            [
-                {"kind": "reference", "value": d.reference},
-                {
-                    "kind": "reference",
-                    "value": d.purchase_order.reference,
-                    "module_key": "orders",
-                    "reference_only": module_access_for_user(user, "orders") is None,
-                },
-                {
-                    "kind": "number",
-                    "value": (
-                        f"{d.quantity_received} "
-                        f"{d.purchase_order.purchase_request.material_need.unit}"
-                    ).strip(),
-                },
-                {"kind": "text", "value": d.sap_gr_number or "—"},
-                {"kind": "text", "value": str(d.delivery_date)},
-            ]
-            for d in queryset.select_related(
-                "purchase_order__purchase_request__material_need"
-            )
+            {"kind": "reference", "value": obj.reference},
+            {
+                "kind": "reference",
+                "value": obj.purchase_order.reference,
+                "module_key": "orders",
+                "reference_only": ctx["orders_access"] is None,
+            },
+            {
+                "kind": "number",
+                "value": (
+                    f"{obj.quantity_received} "
+                    f"{obj.purchase_order.purchase_request.material_need.unit}"
+                ).strip(),
+            },
+            {"kind": "text", "value": obj.sap_gr_number or "—"},
+            {"kind": "text", "value": str(obj.delivery_date)},
         ]
     if module_key == "stock":
-        queryset = scope_queryset(user, module_key, Material.objects.all())
         return [
-            [
-                {"kind": "reference", "value": m.code},
-                {"kind": "text", "value": m.name},
-                {
-                    "kind": "text",
-                    "value": "Non-standard" if m.is_non_standard else "Standard",
-                },
-                {"kind": "number", "value": str(m.stock_on_hand)},
-                {"kind": "text", "value": m.unit},
-                {"kind": "number", "value": str(m.reorder_level)},
-            ]
-            for m in queryset
+            {"kind": "reference", "value": obj.code},
+            {"kind": "text", "value": obj.name},
+            {
+                "kind": "text",
+                "value": "Non-standard" if obj.is_non_standard else "Standard",
+            },
+            {"kind": "number", "value": str(obj.stock_on_hand)},
+            {"kind": "text", "value": obj.unit},
+            {"kind": "number", "value": str(obj.reorder_level)},
         ]
     if module_key == "issues":
-        queryset = scope_queryset(user, module_key, IssueSlip.objects.all())
         return [
-            [
-                {"kind": "reference", "value": s.reference},
-                {"kind": "text", "value": str(s.material)},
-                {"kind": "number", "value": f"{s.quantity_issued} {s.material.unit}".strip()},
-                {"kind": "status", "value": s.get_status_display()},
-            ]
-            for s in queryset.select_related("material")
+            {"kind": "reference", "value": obj.reference},
+            {"kind": "text", "value": str(obj.material)},
+            {
+                "kind": "number",
+                "value": f"{obj.quantity_issued} {obj.material.unit}".strip(),
+            },
+            {"kind": "status", "value": obj.get_status_display()},
         ]
     if module_key == "invoices":
-        queryset = scope_queryset(user, module_key, Invoice.objects.all())
         return [
-            [
-                {"kind": "reference", "value": i.reference},
-                {"kind": "text", "value": i.invoice_number},
-                {"kind": "number", "value": str(i.amount)},
-                {"kind": "status", "value": i.get_status_display()},
-            ]
-            for i in queryset
+            {"kind": "reference", "value": obj.reference},
+            {"kind": "text", "value": obj.invoice_number},
+            {"kind": "number", "value": str(obj.amount)},
+            {"kind": "status", "value": obj.get_status_display()},
         ]
     return []
+
+
+@login_required
+def records_home(request):
+    module = default_module_for_user(request.user)
+    if module is None:
+        return render_access_denied(request)
+    return redirect("records", module=module["key"])
 
 
 @login_required
@@ -770,30 +1005,25 @@ def records(request, module):
     if permitted_module is None:
         return render_access_denied(request)
 
-    all_rows = _rows_for_module(request.user, module)
-    query = request.GET.get("q", "").strip().lower()
+    query = request.GET.get("q", "").strip()
+    queryset = _module_queryset(request.user, module)
     if query:
-        all_rows = [
-            row
-            for row in all_rows
-            if query
-            in " ".join(
-                str(cell.get("value", ""))
-                for cell in row
-                if isinstance(cell, dict)
-            ).lower()
-        ]
-    page_obj = Paginator(all_rows, setting("PAGE_SIZE")).get_page(
+        queryset = queryset.filter(_module_search_q(module, query))
+    page_obj = Paginator(queryset, setting("PAGE_SIZE")).get_page(
         request.GET.get("page")
     )
-    rows = list(page_obj.object_list)
+    row_context = _module_row_context(request.user)
+    rows = [
+        _row_for_module(module, obj, row_context)
+        for obj in page_obj.object_list
+    ]
     can_create = can_create_module(request.user, module)
     return render(request, "operations/records.html", {
         "module": permitted_module,
         "columns": _MODULE_COLUMNS.get(module, []),
         "rows": rows,
         "page_obj": page_obj,
-        "record_count": len(all_rows),
+        "record_count": page_obj.paginator.count,
         "query": request.GET.get("q", ""),
         "records_connected": True,
         "data_source": "PostgreSQL",
@@ -801,6 +1031,7 @@ def records(request, module):
         "body": "No records are visible for this module.",
         "can_create": can_create,
         "new_url": reverse("form_page", args=[module]) if can_create else "",
+        "new_label": NEW_ACTION_LABELS.get(module, "New record"),
         "role": _role_context(request.user),
         "crumb_parent": "Workspace",
         "crumb_current": permitted_module["label"],
@@ -1047,10 +1278,21 @@ def _detail_po(request, reference, ctx):
     delivered_quantity = sum(
         (
             delivery.quantity_accepted - delivery.quantity_returned
-            for delivery in obj.deliveries.exclude(status=Delivery.Status.REJECTED)
+            for delivery in obj.deliveries.filter(
+                status__in=[
+                    Delivery.Status.ACCEPTED,
+                    Delivery.Status.PARTIALLY_ACCEPTED,
+                    Delivery.Status.RETURNED,
+                ]
+            )
         ),
         start=0,
     )
+    expected_delivery = None
+    if obj.quotation and obj.quotation.lead_time_days:
+        baseline = obj.sent_at or obj.approved_at
+        if baseline is not None:
+            expected_delivery = (baseline + timedelta(days=obj.quotation.lead_time_days)).date()
     ctx["fields"] = [
         {"label": "Reference", "value": obj.reference},
         {"label": "Purchase request", "value": obj.purchase_request.reference},
@@ -1061,6 +1303,7 @@ def _detail_po(request, reference, ctx):
         {"label": "Total amount", "value": f"{obj.total_amount} {obj.currency}".strip()},
         {"label": "Accepted quantity", "value": format_quantity(delivered_quantity, unit)},
         {"label": "Dispatch", "value": obj.get_dispatch_status_display()},
+        {"label": "Expected delivery", "value": expected_delivery or "Not calculated"},
         {"label": "Status", "value": obj.get_status_display()},
         {"label": "Created by", "value": obj.created_by.username},
         {"label": "Reviewed by", "value": obj.reviewed_by.username if obj.reviewed_by else "—"},
@@ -1118,6 +1361,11 @@ def _detail_delivery(request, reference, ctx):
         {"label": "Quantity accepted", "value": f"{obj.quantity_accepted} {unit}".strip()},
         {"label": "Quantity rejected", "value": f"{obj.quantity_rejected} {unit}".strip()},
         {"label": "Quantity returned", "value": f"{obj.quantity_returned} {unit}".strip()},
+        {
+            "label": "Rejected disposition",
+            "value": obj.get_rejection_disposition_display() if obj.rejection_disposition else "Pending",
+        },
+        {"label": "Disposition notes", "value": obj.rejection_disposition_notes or "—"},
         {"label": "Delivery date", "value": str(obj.delivery_date)},
         {"label": "GR reference", "value": obj.sap_gr_number or "Deferred / not recorded"},
         {"label": "Batch", "value": obj.batch_number or "—"},
@@ -1191,6 +1439,7 @@ def _detail_issue(request, reference, ctx):
         {"label": "Issued at", "value": obj.issued_at.strftime("%Y-%m-%d %H:%M")},
         {"label": "Acknowledged by", "value": obj.acknowledged_by.username if obj.acknowledged_by else "Pending"},
         {"label": "Condition notes", "value": obj.condition_notes or "—"},
+        {"label": "Disputed quantity", "value": str(obj.quantity_disputed or 0)},
         {"label": "Resolution", "value": obj.get_resolution_display() if obj.resolution else "—"},
         {"label": "Resolution notes", "value": obj.resolution_notes or "—"},
         {"label": "Resolved by", "value": obj.resolved_by.username if obj.resolved_by else "—"},
@@ -1218,7 +1467,7 @@ def _detail_issue(request, reference, ctx):
     elif obj.status == IssueSlip.Status.RESOLVED:
         ctx["action_message"] = "This dispute has been resolved and the resolution is audited."
     elif obj.status == IssueSlip.Status.CANCELLED:
-        ctx["action_message"] = "This issue was cancelled. Stock was not restored automatically."
+        ctx["action_message"] = "This issue was cancelled. The stock treatment is recorded in the cancellation audit."
     else:
         ctx["action_message"] = "No actions are available for this record."
     return render(request, "operations/need_detail.html", ctx)
@@ -1265,7 +1514,20 @@ def _detail_invoice(request, reference, ctx):
         links.append(("deliveries", obj.delivery.reference))
     ctx["chain"] = _chain_links(request.user, links)
 
-    if has_capability(request.user, "record_handoff") and obj.status == Invoice.Status.LOGGED:
+    if has_capability(request.user, "log_invoice") and obj.status in {
+        Invoice.Status.RETURNED,
+        Invoice.Status.DISPUTED,
+    }:
+        ctx["actions"] = [
+            {
+                "label": "Correct invoice",
+                "url": reverse("invoice_correct", args=[obj.reference]),
+            }
+        ]
+        ctx["action_message"] = (
+            "Accounting returned this invoice. Correct the details and hand it off again."
+        )
+    elif has_capability(request.user, "record_handoff") and obj.status == Invoice.Status.LOGGED:
         ctx["action_form"] = _action_form(
             form=None,
             action_url=reverse("invoice_handoff", args=[obj.reference]),
@@ -1332,10 +1594,24 @@ def _render_form(request, permitted_module, nav_modules, form, extra_ctx=None):
 
 
 def _create_need(request, permitted_module, nav_modules):
-    initial = {}
+    initial = {"item_type": MaterialNeed.ItemType.STANDARD}
     profile = getattr(request.user, "profile", None)
     if profile is not None and profile.department_id:
         initial["department"] = profile.department
+    if request.method != "POST":
+        last_need = (
+            MaterialNeed.objects.filter(created_by=request.user)
+            .order_by("-created_at")
+            .first()
+        )
+        if last_need is not None:
+            if last_need.area:
+                initial.setdefault("area", last_need.area)
+            if last_need.purpose:
+                initial.setdefault("purpose", last_need.purpose)
+            if last_need.specification:
+                initial.setdefault("specification", last_need.specification)
+        initial.setdefault("needed_by", timezone.localdate() + timedelta(days=7))
 
     form = MaterialNeedForm(request.POST if request.method == "POST" else None, initial=initial)
 
@@ -1508,6 +1784,8 @@ def _create_quotation(request, permitted_module, nav_modules):
                 supplier=form.cleaned_data["supplier"],
                 unit_price=form.cleaned_data["unit_price"],
                 total_amount=form.cleaned_data["total_amount"],
+                currency=form.cleaned_data["currency"],
+                valid_until=form.cleaned_data["valid_until"],
                 lead_time_days=form.cleaned_data["lead_time_days"],
                 payment_terms=form.cleaned_data["payment_terms"],
                 warranty=form.cleaned_data["warranty"],
@@ -1586,25 +1864,24 @@ def _create_delivery(request, permitted_module, nav_modules):
 
 
 def _create_stock_adjustment(request, permitted_module, nav_modules):
-    form = StockAdjustmentForm(request.POST if request.method == "POST" else None)
+    form = StockAdjustmentRequestForm(
+        request.POST if request.method == "POST" else None
+    )
     if request.method == "POST" and form.is_valid():
         try:
-            movement = services.adjust_stock(
+            adjustment = services.request_stock_adjustment(
                 request.user,
                 material=form.cleaned_data["material"],
                 delta=form.cleaned_data["delta"],
-                reason=form.cleaned_data["reason"],
+                reason_code=form.cleaned_data["reason_code"],
                 note=form.cleaned_data["note"],
+                batch=form.cleaned_data["batch"],
             )
         except services.WorkflowError as error:
             form.add_error(None, str(error))
         else:
-            messages.success(request, "Stock movement recorded.")
-            return redirect(
-                "need_detail",
-                module="stock",
-                reference=movement.material.code,
-            )
+            messages.success(request, "Stock adjustment submitted.")
+            return redirect("stock_adjustment_detail", pk=adjustment.pk)
     return _render_form(request, permitted_module, nav_modules, form)
 
 
@@ -1780,7 +2057,11 @@ def quotation_select(request, reference):
 @login_required
 @require_POST
 def issue_acknowledge(request, reference):
-    if not has_capability(request.user, "acknowledge_issue"):
+    if not (
+        has_capability(request.user, "acknowledge_issue")
+        or has_capability(request.user, "manage_stock")
+        or has_capability(request.user, "resolve_issue_dispute")
+    ):
         return render_access_denied(request)
     obj = _get_scoped_or_404(request.user, "issues", reference)
     form = AcknowledgeIssueForm(request.POST)
@@ -1793,6 +2074,7 @@ def issue_acknowledge(request, reference):
             issue=obj,
             decision=form.cleaned_data["decision"],
             remark=form.cleaned_data["remark"],
+            quantity_disputed=form.cleaned_data.get("quantity_disputed"),
         )
     except services.WorkflowError as error:
         messages.error(request, str(error))
@@ -1807,6 +2089,17 @@ def invoice_handoff(request, reference):
     if not has_capability(request.user, "record_handoff"):
         return render_access_denied(request)
     obj = _get_scoped_or_404(request.user, "invoices", reference)
+    if not obj.purchase_order.deliveries.filter(
+        status__in=[
+            Delivery.Status.ACCEPTED,
+            Delivery.Status.PARTIALLY_ACCEPTED,
+            Delivery.Status.RETURNED,
+        ]
+    ).exists():
+        messages.warning(
+            request,
+            "No accepted delivery is recorded. Accounting matching will fail until goods are received.",
+        )
     try:
         services.handoff_invoice(request.user, invoice=obj)
     except services.WorkflowError as error:
