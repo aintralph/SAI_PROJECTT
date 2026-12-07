@@ -27,8 +27,6 @@
         <a class="nav-item{% if request.resolver_match.namespace == 'inventory' %} on{% endif %}"
            href="{% url 'inventory:home' %}">Inventory</a>
       {% endif %}
-      <a class="nav-item{% if request.resolver_match.namespace == 'correspondence' %} on{% endif %}"
-         href="{% url 'correspondence:index' %}">Correspondence</a>
       {% if request.user.is_staff or request.user.is_superuser %}
         <a class="nav-item{% if request.resolver_match.namespace == 'audit' %} on{% endif %}"
            href="{% url 'audit:list' %}">Audit trail</a>

@@ -14,14 +14,14 @@ class RequisitionForm(forms.ModelForm):
         label="Urgent requirement?",
         widget=forms.RadioSelect,
         help_text=(
-            "Urgent requests bypass department approvals and go directly "
+            "Urgent requests bypass approvals and go directly "
             "to Purchasing. Choose Yes only for a genuine urgency."
         ),
     )
 
     class Meta:
         model = Requisition
-        fields = ["site", "department", "priority", "needed_by", "justification"]
+        fields = ["needed_by", "justification"]
         widgets = {
             "justification": forms.Textarea(attrs={"rows": 3}),
             "needed_by": forms.DateInput(attrs={"type": "date"}),
@@ -29,16 +29,27 @@ class RequisitionForm(forms.ModelForm):
 
     def __init__(self, *args, tenant=None, **kwargs):
         super().__init__(*args, **kwargs)
-        if tenant is not None:
-            self.fields["site"].queryset = tenant.sites.filter(is_active=True)
         self.fields["urgency"].initial = (
             "yes" if self.instance and self.instance.is_urgent else "no"
         )
         for name, field in self.fields.items():
             field.required = name == "urgency"
-            field.widget.attrs.setdefault("class", "input")
-        # Priority is derived: urgent requests are always Urgent.
-        self.fields["priority"].disabled = False
+            if name != "urgency":
+                field.widget.attrs.setdefault("class", "input")
+
+
+class MaterialSelect(forms.Select):
+    """Catalog select with unit/name hints used by the row calculator."""
+
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(
+            name, value, label, selected, index, subindex=subindex, attrs=attrs
+        )
+        if value and hasattr(value, "instance"):
+            option["attrs"]["data-unit"] = value.instance.unit
+            option["attrs"]["data-name"] = value.instance.name
+            option["attrs"]["data-code"] = value.instance.code
+        return option
 
 
 class RequisitionLineForm(forms.ModelForm):
@@ -52,6 +63,7 @@ class RequisitionLineForm(forms.ModelForm):
         required=False,
         label="Standard material",
         empty_label="— choose a standard material —",
+        widget=MaterialSelect(),
     )
 
     class Meta:
@@ -66,16 +78,26 @@ class RequisitionLineForm(forms.ModelForm):
             "estimated_unit_price",
         ]
         widgets = {
-            "description": forms.Textarea(attrs={"rows": 2}),
-            "specification": forms.Textarea(attrs={"rows": 2}),
-            "estimated_unit_price": forms.NumberInput(
-                attrs={"step": "0.01", "min": "0"}
+            "description": forms.TextInput(
+                attrs={"placeholder": "Describe the non-standard item"}
             ),
-            "quantity": forms.NumberInput(attrs={"step": "0.0001", "min": "0"}),
+            "specification": forms.Textarea(
+                attrs={
+                    "placeholder": "Grade, dimensions, finish, or other details (optional)",
+                    "rows": 3,
+                }
+            ),
+            "unit": forms.TextInput(attrs={"placeholder": "pc"}),
+            "estimated_unit_price": forms.NumberInput(
+                attrs={"step": "0.01", "min": "0", "inputmode": "decimal"}
+            ),
+            "quantity": forms.NumberInput(
+                attrs={"step": "any", "min": "0", "inputmode": "decimal"}
+            ),
         }
         labels = {
             "description": "Material description (non-standard)",
-            "unit": "Unit of measure (non-standard)",
+            "unit": "Unit of measure",
             "specification": "Specification",
             "estimated_unit_price": "Estimated unit price",
         }
@@ -96,8 +118,11 @@ class RequisitionLineForm(forms.ModelForm):
         self.fields["specification"].required = False
         self.fields["estimated_unit_price"].required = False
         self.fields["estimated_unit_price"].initial = 0
+        # Drafts can hold partially completed rows; validation happens on the server.
+        self.use_required_attribute = False
         for field in self.fields.values():
             field.widget.attrs.setdefault("class", "input")
+            field.widget.attrs.setdefault("autocomplete", "off")
 
     def clean(self):
         cleaned = super().clean()
@@ -152,7 +177,7 @@ RequisitionLineFormSet = inlineformset_factory(
     RequisitionLine,
     form=RequisitionLineForm,
     formset=BaseRequisitionLineFormSet,
-    extra=3,
+    extra=0,
     min_num=1,
     validate_min=True,
     can_delete=True,

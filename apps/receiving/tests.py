@@ -57,8 +57,6 @@ class ReceivingFlowTests(TestCase):
         self.requisition = Requisition.objects.create(
             tenant=self.tenant,
             requester=self.requester,
-            site=self.site,
-            department="Maintenance",
             justification="Receiving test",
             needed_by=date(2026, 12, 31),
         )

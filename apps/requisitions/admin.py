@@ -19,13 +19,11 @@ class RequisitionAdmin(admin.ModelAdmin):
     list_display = (
         "reference",
         "requester",
-        "department",
         "status",
-        "priority",
         "needed_by",
         "tenant",
     )
-    list_filter = ("status", "priority", "tenant")
+    list_filter = ("status", "tenant")
     search_fields = ("reference", "justification", "requester__username")
     inlines = [RequisitionLineInline, RequisitionEventInline]
     readonly_fields = ("reference", "submitted_at", "decided_at", "public_id")

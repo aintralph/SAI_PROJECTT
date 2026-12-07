@@ -64,8 +64,6 @@ class SourcingFlowTests(TestCase):
         self.requisition = Requisition.objects.create(
             tenant=self.tenant,
             requester=self.requester,
-            site=self.site,
-            department="Maintenance",
             justification="Sourcing test",
             needed_by=date(2026, 12, 31),
         )
@@ -195,8 +193,6 @@ class SourcingFlowTests(TestCase):
         requisition = Requisition.objects.create(
             tenant=self.tenant,
             requester=self.requester,
-            site=self.site,
-            department="Maintenance",
             justification="Urgency test",
             needed_by=date(2026, 12, 31),
             is_urgent=urgent,
@@ -222,7 +218,7 @@ class SourcingFlowTests(TestCase):
         requisition.refresh_from_db()
         self.assertEqual(requisition.status, Requisition.Status.URGENT)
         self.assertTrue(requisition.approval_bypassed)
-        self.assertEqual(requisition.priority, Requisition.Priority.URGENT)
+        self.assertEqual(requisition.status, Requisition.Status.URGENT)
         self.assertFalse(
             WorkflowTask.objects.filter(
                 entity_type="requisition",

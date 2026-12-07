@@ -21,12 +21,6 @@ class Requisition(BaseModel):
         REJECTED = "rejected", "Rejected"
         CANCELLED = "cancelled", "Cancelled"
 
-    class Priority(models.TextChoices):
-        LOW = "low", "Low"
-        NORMAL = "normal", "Normal"
-        HIGH = "high", "High"
-        URGENT = "urgent", "Urgent"
-
     class UrgencySource(models.TextChoices):
         END_USER = "end_user", "End user"
         STOCKROOM_LEAD = "stockroom_lead", "Stockroom Lead"
@@ -42,18 +36,7 @@ class Requisition(BaseModel):
         on_delete=models.PROTECT,
         related_name="requisitions",
     )
-    site = models.ForeignKey(
-        "identity.Site",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="requisitions",
-    )
-    department = models.CharField(max_length=120)
     justification = models.TextField(blank=True)
-    priority = models.CharField(
-        max_length=20, choices=Priority.choices, default=Priority.NORMAL
-    )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.DRAFT
     )

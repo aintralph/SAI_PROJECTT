@@ -1,3 +1,0 @@
-id,created_at,updated_at,public_id,code,name,description,unit,is_non_standard,is_active,tenant_id
-1,2026-12-06 09:25:29.011978+00,2026-12-06 09:25:29.011978+00,b5cb0ee4-95f4-4494-950e-ba8003ef3315,MAT-001,Bearing assembly,Standard line spare part,pc,f,t,1
-2,2026-12-06 09:25:29.310002+00,2026-12-06 09:25:29.310002+00,36f6fc53-8d35-4b22-bfaf-b30337814d64,MAT-002,Custom mounting bracket,Non-standard fabricated part,pc,t,t,1

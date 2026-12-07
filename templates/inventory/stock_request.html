@@ -15,7 +15,11 @@
         {% for field in form %}
           <div class="field{% if field.name == 'note' %} role-field{% endif %}">
             <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {{ field }}
+            {% if field.name == "urgency" %}
+              <div class="radio-row">{{ field }}</div>
+            {% else %}
+              {{ field }}
+            {% endif %}
             {% if field.help_text %}<p class="hint">{{ field.help_text }}</p>{% endif %}
             {% if field.errors %}<div class="err">{{ field.errors }}</div>{% endif %}
           </div>

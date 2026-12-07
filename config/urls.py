@@ -13,6 +13,5 @@ urlpatterns = [
     path("receiving/", include("apps.receiving.urls")),
     path("inventory/", include("apps.inventory.urls")),
     path("tasks/", include("apps.workflow.urls")),
-    path("correspondence/", include("apps.correspondence.urls")),
     path("audit/", include("apps.audit.urls")),
 ]

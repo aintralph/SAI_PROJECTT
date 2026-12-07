@@ -8,7 +8,7 @@
 <div class="page-head">
   <div>
     <h1>My work</h1>
-    <p>Queues, recent records, and correspondence that need attention.</p>
+    <p>Queues and recent requisition activity that need attention.</p>
   </div>
 </div>
 
@@ -16,7 +16,6 @@
   <div class="kpi"><span>Open requisitions</span><strong>{{ stats.open_requisitions }}</strong></div>
   <div class="kpi"><span>Approved requisitions</span><strong>{{ stats.approved_requisitions }}</strong></div>
   <div class="kpi"><span>My tasks</span><strong>{{ stats.my_tasks }}</strong></div>
-  <div class="kpi"><span>Correspondence drafts</span><strong>{{ stats.correspondence_drafts }}</strong></div>
 </div>
 
 <div class="cols">
@@ -39,29 +38,6 @@
               </tr>
             {% empty %}
               <tr><td colspan="4"><div class="empty"><h3>No requisitions yet</h3><p>Create the first request to start the workflow.</p></div></td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel mt">
-      <div class="panel-head">
-        <h2>Recent correspondence</h2>
-        <a class="count" href="{% url 'correspondence:index' %}">Open composer</a>
-      </div>
-      <div class="table-scroll">
-        <table>
-          <thead><tr><th>Subject</th><th>Status</th><th>Created</th></tr></thead>
-          <tbody>
-            {% for item in recent_correspondence %}
-              <tr>
-                <td><a href="{{ item.get_absolute_url }}">{{ item.subject|default:"(no subject)" }}</a></td>
-                <td><span class="badge badge-neutral">{{ item.get_status_display }}</span></td>
-                <td>{{ item.created_at|date:"Y-m-d H:i" }}</td>
-              </tr>
-            {% empty %}
-              <tr><td colspan="3"><div class="empty"><h3>No correspondence yet</h3><p>Draft a message from a requisition or the composer.</p></div></td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -102,7 +78,6 @@
       <div class="panel-body stack-sm">
         <a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>
         <a class="btn btn-ghost" href="{% url 'workflow:tasks' %}">Open my tasks</a>
-        <a class="btn btn-ghost" href="{% url 'correspondence:index' %}">Draft correspondence</a>
       </div>
     </section>
   </aside>

@@ -25,7 +25,7 @@ class RFQForm(forms.ModelForm):
                     Requisition.Status.URGENT,
                     Requisition.Status.SOURCING,
                 ],
-            ).select_related("requester", "site").order_by(
+            ).select_related("requester").order_by(
                 "-is_urgent", "-urgency_source", "-created_at"
             )
         self.fields["requisition"].label = "Approved requisition"

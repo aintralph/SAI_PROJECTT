@@ -1,14 +1,17 @@
 from decimal import Decimal
+import json
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Case, IntegerField, Q, Value, When
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from apps.audit.services import record_event
 from apps.catalog.models import Material
+from common.ai import AIProviderError
 from common.permissions import has_any_role, is_staff
 
 from .forms import RequisitionForm, RequisitionLineFormSet
@@ -20,6 +23,7 @@ from .services import (
     return_requisition,
     submit_requisition,
 )
+from .spec_ai import draft_justification, draft_specification
 
 
 def _tenant(request):
@@ -34,7 +38,7 @@ def requisition_list(request):
     tenant = _tenant(request)
     queryset = (
         Requisition.objects.filter(tenant=tenant)
-        .select_related("requester", "site")
+        .select_related("requester")
         .prefetch_related("lines")
         .annotate(
             urgency_rank=Case(
@@ -79,12 +83,9 @@ def requisition_list(request):
 @login_required
 def requisition_create(request):
     tenant = _tenant(request)
-    profile = request.user.profile
     requisition = Requisition(
         tenant=tenant,
         requester=request.user,
-        site=profile.site,
-        department=profile.department,
     )
     if request.method == "POST":
         form = RequisitionForm(request.POST, tenant=tenant, instance=requisition)
@@ -98,8 +99,6 @@ def requisition_create(request):
             requisition.urgency_source = (
                 Requisition.UrgencySource.END_USER if is_urgent else ""
             )
-            if is_urgent:
-                requisition.priority = Requisition.Priority.URGENT
             requisition.save()
             formset.instance = requisition
             lines = formset.save(commit=False)
@@ -143,7 +142,33 @@ def requisition_create(request):
                     "lines": len(lines),
                 },
             )
-            messages.success(request, f"{requisition.reference} created.")
+            save_action = request.POST.get("save_action", "draft")
+            if save_action == "submit":
+                try:
+                    submit_requisition(
+                        requisition,
+                        request.user,
+                        form.cleaned_data.get("justification", ""),
+                    )
+                except ValidationError as exc:
+                    messages.error(request, "; ".join(exc.messages))
+                    messages.success(
+                        request,
+                        f"{requisition.reference} saved as a draft.",
+                    )
+                else:
+                    messages.success(
+                        request,
+                        (
+                            f"{requisition.reference} submitted directly to Purchasing."
+                            if requisition.is_urgent
+                            else f"{requisition.reference} submitted for review."
+                        ),
+                    )
+            else:
+                messages.success(
+                    request, f"{requisition.reference} saved as a draft."
+                )
             return redirect(requisition)
     else:
         form = RequisitionForm(tenant=tenant, instance=requisition)
@@ -151,7 +176,11 @@ def requisition_create(request):
     return render(
         request,
         "requisitions/form.html",
-        {"form": form, "formset": formset},
+        {
+            "form": form,
+            "formset": formset,
+            "currency": tenant.default_currency,
+        },
     )
 
 
@@ -159,7 +188,7 @@ def requisition_create(request):
 def requisition_detail(request, public_id):
     tenant = _tenant(request)
     requisition = get_object_or_404(
-        Requisition.objects.select_related("requester", "site").prefetch_related(
+        Requisition.objects.select_related("requester").prefetch_related(
             "lines__material", "events__actor"
         ),
         public_id=public_id,
@@ -256,3 +285,60 @@ def requisition_action(request, public_id):
     else:
         messages.success(request, f"{requisition.reference}: {action} completed.")
     return redirect(requisition)
+
+
+@login_required
+@require_POST
+def api_justification_draft(request):
+    _tenant(request)
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+
+    lines = payload.get("lines")
+    if not isinstance(lines, list):
+        lines = []
+    try:
+        justification, provider = draft_justification(
+            lines=lines,
+            urgency=str(payload.get("urgency") or "no"),
+            needed_by=str(payload.get("needed_by") or ""),
+            current=str(payload.get("current") or ""),
+        )
+    except AIProviderError as exc:
+        return JsonResponse({"error": str(exc)}, status=502)
+    return JsonResponse(
+        {"justification": justification, "provider": provider}
+    )
+
+
+@login_required
+@require_POST
+def api_spec_draft(request):
+    _tenant(request)
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+
+    try:
+        specification, provider = draft_specification(
+            item_name=str(payload.get("name") or ""),
+            item_code=str(payload.get("code") or ""),
+            item_type=str(payload.get("item_type") or "standard"),
+            unit=str(payload.get("unit") or ""),
+            description=str(payload.get("description") or ""),
+            quantity=str(payload.get("quantity") or ""),
+            estimated_unit_price=str(payload.get("estimated_unit_price") or ""),
+            current=str(payload.get("current") or ""),
+        )
+    except AIProviderError as exc:
+        return JsonResponse({"error": str(exc)}, status=502)
+    return JsonResponse(
+        {"specification": specification, "provider": provider}
+    )

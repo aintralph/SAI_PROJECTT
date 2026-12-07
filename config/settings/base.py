@@ -36,7 +36,6 @@ INSTALLED_APPS = [
     "apps.receiving",
     "apps.inventory",
     "apps.workflow",
-    "apps.correspondence",
     "apps.audit",
     "apps.dashboard",
     "apps.integrations",
@@ -122,35 +121,34 @@ EMAIL_BACKEND = os.environ.get(
 )
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@sai.local")
 
-# AI correspondence. The app is fully functional with the deterministic
-# "null" provider; set the provider to "http" and supply a key to enable a
-# model-backed draft/review/refine workflow.
-AI_CORRESPONDENCE_ENABLED = (
-    os.environ.get("AI_CORRESPONDENCE_ENABLED", "1") == "1"
+# AI-assisted specification drafting. Set AI_PROVIDER to "http" (or an
+# OpenAI-compatible endpoint URL) and provide AI_API_KEY to enable it. The
+# legacy AI_CORRESPONDENCE_* names remain as environment fallbacks.
+AI_ENABLED = (
+    os.environ.get(
+        "AI_ENABLED", os.environ.get("AI_CORRESPONDENCE_ENABLED", "1")
+    )
+    == "1"
 )
-AI_CORRESPONDENCE_ASYNC = (
-    os.environ.get("AI_CORRESPONDENCE_ASYNC", "1") == "1"
+AI_PROVIDER = os.environ.get(
+    "AI_PROVIDER", os.environ.get("AI_CORRESPONDENCE_PROVIDER", "null")
 )
-AI_CORRESPONDENCE_PROVIDER = os.environ.get(
-    "AI_CORRESPONDENCE_PROVIDER", os.environ.get("AI_PROVIDER", "null")
+AI_ENDPOINT = os.environ.get(
+    "AI_ENDPOINT", os.environ.get("AI_CORRESPONDENCE_ENDPOINT", "")
 )
-AI_CORRESPONDENCE_ENDPOINT = os.environ.get(
-    "AI_CORRESPONDENCE_ENDPOINT", os.environ.get("AI_ENDPOINT", "")
+AI_API_KEY = os.environ.get(
+    "AI_API_KEY", os.environ.get("AI_CORRESPONDENCE_API_KEY", "")
 )
-AI_CORRESPONDENCE_API_KEY = os.environ.get(
-    "AI_CORRESPONDENCE_API_KEY", os.environ.get("AI_TOKEN", "")
+AI_MODEL = os.environ.get(
+    "AI_MODEL", os.environ.get("AI_CORRESPONDENCE_MODEL", "gpt-4.1-mini")
 )
-AI_CORRESPONDENCE_MODEL = os.environ.get(
-    "AI_CORRESPONDENCE_MODEL", os.environ.get("AI_MODEL", "gpt-4.1-mini")
+AI_TIMEOUT = int(
+    os.environ.get("AI_TIMEOUT", os.environ.get("AI_CORRESPONDENCE_TIMEOUT", "30"))
 )
-AI_CORRESPONDENCE_TIMEOUT = int(
-    os.environ.get("AI_CORRESPONDENCE_TIMEOUT", "30")
-)
-AI_CORRESPONDENCE_MAX_TOKENS = int(
-    os.environ.get("AI_CORRESPONDENCE_MAX_TOKENS", "2000")
-)
-AI_CORRESPONDENCE_MAX_COST_PER_CALL = float(
-    os.environ.get("AI_CORRESPONDENCE_MAX_COST_PER_CALL", "0.05")
+AI_MAX_TOKENS = int(
+    os.environ.get(
+        "AI_MAX_TOKENS", os.environ.get("AI_CORRESPONDENCE_MAX_TOKENS", "2000")
+    )
 )
 
 CACHES = {
@@ -175,6 +173,6 @@ if any(argument in {"test", "pytest"} for argument in sys.argv):
         "default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}
     }
     EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
-    AI_CORRESPONDENCE_ASYNC = False
-    AI_CORRESPONDENCE_PROVIDER = "null"
-    AI_CORRESPONDENCE_API_KEY = ""
+    AI_ENABLED = False
+    AI_PROVIDER = "null"
+    AI_API_KEY = ""

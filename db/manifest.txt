@@ -1,0 +1,30 @@
+﻿# Current database schema reference
+
+Generated: 2026-12-07T04:34:46.3134429+08:00
+Source host: aws-0-ap-northeast-1.pooler.supabase.com
+Database: postgres
+PostgreSQL: 17.12
+Schemas included: public, user_mgmt
+Managed Supabase schemas excluded: auth, storage, realtime, vault, extensions, graphql, graphql_public, pgbouncer
+
+## Files
+- public_schema.sql: 171936 bytes, sha256=7A4F5E9433EA7BE2550CFD86FEB564B4CD44F83AED6A9B0A591180DF96AE152B
+- schema.sql: 235873 bytes, sha256=5C11FA77A2EEBA10D1476D64D9C731E9A08705A0134154E78B7477BD9EBF8A02
+- user_mgmt_schema.sql: 64679 bytes, sha256=6AAA1FB1065E62259F853B8C86B33248073EBFC66F2DC7F66D2C5AD32A70EA31
+
+## Counts
+- public base tables: 45
+- user_mgmt base tables: 24
+
+## public tables
+audit_auditevent, auth_group, auth_group_permissions, auth_permission, auth_user, auth_user_groups, auth_user_user_permissions, catalog_material, catalog_supplier, correspondence_aifeedback, correspondence_aigeneration, correspondence_aireview, correspondence_aiusagedaily, correspondence_correspondence, correspondence_correspondenceevent, correspondence_correspondencerecipient, correspondence_correspondenceversion, correspondence_messagetemplate, correspondence_supplieralias, django_admin_log, django_content_type, django_migrations, django_session, identity_site, identity_tenant, identity_userprofile, integrations_outboxevent, inventory_stockbalance, inventory_stockmovement, inventory_warehouse, purchasing_poapproval, purchasing_purchaseorder, purchasing_purchaseorderline, receiving_delivery, receiving_deliveryline, receiving_inspection, receiving_nonconformance, requisitions_requisition, requisitions_requisitionevent, requisitions_requisitionline, sourcing_award, sourcing_quotation, sourcing_quotationline, sourcing_rfq, workflow_workflowtask
+
+## user_mgmt tables
+auth_providers, departments, notification_channels, notification_types, permissions, role_permissions, roles, user_addresses, user_audit_log, user_auth, user_emails, user_identities, user_login_history, user_mfa_methods, user_migration_map, user_notification_preferences, user_password_history, user_phones, user_preferences, user_profiles, user_roles, user_sessions, user_settings, users
+
+## Notes
+- These are schema-only dumps; they contain no user data.
+- schema.sql combines public and user_mgmt.
+- public_schema.sql and user_mgmt_schema.sql are separate references.
+- The dumps include CREATE SCHEMA statements; adjust when restoring over an existing schema.
+- Use psql to apply: psql <db-url> -f schema.sql

@@ -2,7 +2,6 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Count
 from django.shortcuts import redirect, render
 
-from apps.correspondence.models import Correspondence
 from apps.purchasing.models import PurchaseOrder
 from apps.receiving.models import Delivery
 from apps.requisitions.models import Requisition
@@ -38,14 +37,6 @@ def home(request):
             status=Requisition.Status.APPROVED
         ).count(),
         "my_tasks": my_tasks,
-        "correspondence_drafts": Correspondence.objects.filter(
-            tenant=tenant,
-            status__in=[
-                Correspondence.Status.DRAFT,
-                Correspondence.Status.AI_DRAFTED,
-                Correspondence.Status.REVIEWED,
-            ],
-        ).count(),
     }
     queue = []
     if "procurement-odm" in roles or request.user.is_staff:
@@ -133,11 +124,6 @@ def home(request):
         .order_by("status")
     )
     recent = requisitions.select_related("requester").order_by("-created_at")[:8]
-    recent_correspondence = (
-        Correspondence.objects.filter(tenant=tenant)
-        .select_related("created_by")
-        .order_by("-created_at")[:6]
-    )
     return render(
         request,
         "dashboard/home.html",
@@ -146,7 +132,6 @@ def home(request):
             "stats": stats,
             "status_rows": status_rows,
             "recent": recent,
-            "recent_correspondence": recent_correspondence,
             "queue": queue,
         },
     )

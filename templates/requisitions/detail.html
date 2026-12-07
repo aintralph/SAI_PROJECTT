@@ -5,13 +5,12 @@
   {% if can_procure and requisition.status == "approved" %}
     <a class="btn" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
   {% endif %}
-  <a class="btn btn-ghost" href="{% url 'correspondence:index' %}?entity_id={{ requisition.public_id }}&template=requisition_approved">Draft correspondence</a>
 {% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>{{ requisition.reference }}</h1>
-    <p>{{ requisition.department }} · requested by {{ requisition.requester.get_full_name|default:requisition.requester.get_username }} · {{ requisition.created_at|date:"Y-m-d H:i" }}</p>
+    <p>Requested by {{ requisition.requester.get_full_name|default:requisition.requester.get_username }} · {{ requisition.created_at|date:"Y-m-d H:i" }}</p>
   </div>
   <div class="actions">
     {% if requisition.is_urgent %}
@@ -21,7 +20,7 @@
   </div>
 </div>
 {% if requisition.is_urgent %}
-  <div class="alert alert-warning">This is an urgent request. Department approvals were bypassed and it was routed directly to the Purchasing queue.</div>
+  <div class="alert alert-warning">This is an urgent request. Approvals were bypassed and it was routed directly to the Purchasing queue.</div>
 {% endif %}
 
 <div class="cols">
@@ -78,7 +77,6 @@
       <div class="panel-body">
         <dl class="kv">
           <dt>Status</dt><dd>{{ requisition.get_status_display }}</dd>
-          <dt>Priority</dt><dd>{{ requisition.get_priority_display }}</dd>
           <dt>Needed by</dt><dd>{{ requisition.needed_by|date:"Y-m-d"|default:"—" }}</dd>
           <dt>Submitted</dt><dd>{{ requisition.submitted_at|date:"Y-m-d H:i"|default:"—" }}</dd>
           <dt>Decision</dt><dd>{{ requisition.decided_at|date:"Y-m-d H:i"|default:"—" }}</dd>

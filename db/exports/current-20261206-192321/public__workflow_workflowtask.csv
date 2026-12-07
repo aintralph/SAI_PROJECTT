@@ -1,2 +1,0 @@
-id,created_at,updated_at,public_id,entity_type,entity_id,task_type,title,status,priority,role_name,due_at,claimed_at,completed_at,payload,owner_id,tenant_id
-5,2026-12-06 16:54:35.523957+00,2026-12-06 16:54:36.048962+00,ab565ae3-1582-4f61-b063-753c71839171,requisition,7,requisition_review,Review REQ-2026-9448E8,done,normal,procurement-odm,2026-12-31 23:59:59.999999+00,,2026-12-06 16:54:35.980713+00,"{""public_id"": ""6854170d-3cba-4d5c-ae9a-9e4d0372f940"", ""reference"": ""REQ-2026-9448E8""}",22,1

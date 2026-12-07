@@ -55,7 +55,7 @@ def create_po_from_award(*, actor, award):
         requisition=requisition,
         award=award,
         supplier=quotation.supplier,
-        site=requisition.site,
+        site=getattr(getattr(requisition.requester, "profile", None), "site", None),
         currency=quotation.currency,
         subtotal=total,
         tax_total=0,

@@ -19,7 +19,7 @@ class StockUrgencyForm(forms.Form):
         label="Urgent requirement?",
         widget=forms.RadioSelect,
         help_text=(
-            "Urgent stockroom requests bypass department approvals and go "
+            "Urgent stockroom requests bypass approvals and go "
             "directly to Purchasing."
         ),
     )
@@ -35,5 +35,6 @@ class StockUrgencyForm(forms.Form):
             self.fields["material"].queryset = Material.objects.filter(
                 tenant=tenant, is_active=True, is_non_standard=False
             ).order_by("name")
-        for field in self.fields.values():
-            field.widget.attrs.setdefault("class", "input")
+        for name, field in self.fields.items():
+            if name != "urgency":
+                field.widget.attrs.setdefault("class", "input")

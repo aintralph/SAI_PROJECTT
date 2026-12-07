@@ -13,13 +13,12 @@
   <div class="panel-head"><h2>Approved requisitions</h2><span class="count">{{ approved_requisitions|length }}</span></div>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>Reference</th><th>Requester</th><th>Department</th><th>Status</th><th>Urgency</th><th>Needed by</th><th></th></tr></thead>
+      <thead><tr><th>Reference</th><th>Requester</th><th>Status</th><th>Urgency</th><th>Needed by</th><th></th></tr></thead>
       <tbody>
         {% for requisition in approved_requisitions %}
           <tr>
             <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
             <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
-            <td>{{ requisition.department|default:"—" }}</td>
             <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
             <td>
               {% if requisition.is_urgent %}
@@ -34,7 +33,7 @@
             </td>
           </tr>
         {% empty %}
-          <tr><td colspan="7"><div class="empty"><h3>No approved requisitions</h3><p>Approved requests will appear here for sourcing.</p></div></td></tr>
+          <tr><td colspan="6"><div class="empty"><h3>No approved requisitions</h3><p>Approved requests will appear here for sourcing.</p></div></td></tr>
         {% endfor %}
       </tbody>
     </table>

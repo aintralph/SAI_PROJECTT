@@ -2,21 +2,16 @@
 
 from datetime import datetime, time
 from decimal import Decimal
-import logging
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
 from apps.audit.services import record_event
-from apps.integrations.models import OutboxEvent
 from apps.workflow.services import complete_entity_tasks, create_task
 from common.permissions import has_any_role
 
 from .models import Requisition, RequisitionEvent, RequisitionLine
-
-logger = logging.getLogger(__name__)
 
 APPROVER_ROLES = {
     "procurement-odm",
@@ -34,43 +29,6 @@ def record_transition(requisition, actor, action, note=""):
         to_status=requisition.status,
         note=note,
     )
-
-
-def _draft_correspondence(requisition, action, note="", actor=None):
-    """Queue or create an AI-reviewed draft after a business transition.
-
-    The external model call must not run inside the approval transaction. In
-    production the transactional outbox is used; tests and explicit sync mode
-    call the service directly.
-    """
-
-    if getattr(settings, "AI_CORRESPONDENCE_ASYNC", True):
-        OutboxEvent.objects.create(
-            tenant=requisition.tenant,
-            aggregate_type="requisition",
-            aggregate_id=str(requisition.id),
-            event_type="correspondence.requisition_action",
-            payload={
-                "requisition_id": requisition.id,
-                "action": action,
-                "note": note,
-                "actor_id": getattr(actor, "pk", None),
-            },
-        )
-        return
-    try:
-        from apps.correspondence.services import compose_for_requisition
-
-        compose_for_requisition(
-            requisition=requisition,
-            actor=actor or requisition.requester,
-            action=action,
-            note=note,
-        )
-    except Exception:  # pragma: no cover - defensive integration boundary
-        logger.exception(
-            "Could not create correspondence draft for %s", requisition.reference
-        )
 
 
 STOCKROOM_ROLES = {
@@ -104,14 +62,7 @@ def create_stockroom_urgency_request(
     requisition = Requisition.objects.create(
         tenant=profile.tenant,
         requester=actor,
-        site=profile.site,
-        department=profile.department or "Stockroom",
         justification=note,
-        priority=(
-            Requisition.Priority.URGENT
-            if urgent
-            else Requisition.Priority.NORMAL
-        ),
         is_urgent=urgent,
         urgency_source=(
             Requisition.UrgencySource.STOCKROOM_LEAD if urgent else ""
@@ -156,13 +107,11 @@ def submit_requisition(requisition, actor, note=""):
     requisition._old_status = requisition.status
     if requisition.is_urgent:
         requisition.status = Requisition.Status.URGENT
-        requisition.priority = Requisition.Priority.URGENT
         requisition.approval_bypassed = True
         requisition.submitted_at = timezone.now()
         requisition.save(
             update_fields=[
                 "status",
-                "priority",
                 "approval_bypassed",
                 "submitted_at",
                 "updated_at",
@@ -275,7 +224,6 @@ def approve_requisition(requisition, actor, note=""):
         summary=f"Approved {requisition.reference}",
         after={"status": requisition.status},
     )
-    _draft_correspondence(requisition, "approved", note, actor)
     return requisition
 
 
@@ -320,7 +268,6 @@ def return_requisition(requisition, actor, note):
         summary=f"Returned {requisition.reference}",
         after={"status": requisition.status, "reason": note},
     )
-    _draft_correspondence(requisition, "returned", note, actor)
     return requisition
 
 
@@ -356,7 +303,6 @@ def reject_requisition(requisition, actor, note):
         summary=f"Rejected {requisition.reference}",
         after={"status": requisition.status, "reason": note},
     )
-    _draft_correspondence(requisition, "rejected", note, actor)
     return requisition
 
 

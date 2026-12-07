@@ -4,8 +4,6 @@ from django.contrib.auth.models import Group
 from django.db import transaction
 
 from apps.catalog.models import Material, Supplier
-from apps.correspondence.ai.prompts import DEFAULT_TEMPLATES
-from apps.correspondence.models import MessageTemplate
 from apps.identity.models import Site, Tenant
 from apps.inventory.models import Warehouse
 
@@ -92,23 +90,13 @@ class Command(BaseCommand):
                 "is_non_standard": True,
             },
         )
-        for key, data in DEFAULT_TEMPLATES.items():
-            MessageTemplate.objects.get_or_create(
-                tenant=tenant,
-                key=key,
-                defaults={
-                    "name": data["name"],
-                    "subject_template": data["subject"],
-                    "body_template": data["body"],
-                },
-            )
         for slug, label in ROLES:
             Group.objects.get_or_create(name=slug)
         if options["skip_users"]:
             self.stdout.write(
                 self.style.SUCCESS(
                     f"Initialized tenant {tenant.code}, site {site.code}, "
-                    f"warehouse, catalog, templates, and {len(ROLES)} roles. "
+                    f"warehouse, catalog, and {len(ROLES)} roles. "
                     "No users were created."
                 )
             )

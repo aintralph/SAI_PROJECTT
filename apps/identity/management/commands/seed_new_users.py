@@ -7,8 +7,6 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.catalog.models import Material, Supplier
-from apps.correspondence.ai.prompts import DEFAULT_TEMPLATES
-from apps.correspondence.models import MessageTemplate
 from apps.identity.models import Site, Tenant
 from apps.inventory.models import Warehouse
 
@@ -202,16 +200,6 @@ class Command(BaseCommand):
                 "is_non_standard": True,
             },
         )
-        for key, data in DEFAULT_TEMPLATES.items():
-            MessageTemplate.objects.get_or_create(
-                tenant=tenant,
-                key=key,
-                defaults={
-                    "name": data["name"],
-                    "subject_template": data["subject"],
-                    "body_template": data["body"],
-                },
-            )
         for slug, label in ROLES:
             Group.objects.get_or_create(name=slug)
 
@@ -255,6 +243,6 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Created {len(USERS)} users, {len(ROLES)} roles, "
-                "tenant/site/warehouse, catalog, and templates."
+                "tenant/site/warehouse, catalog, and roles."
             )
         )
