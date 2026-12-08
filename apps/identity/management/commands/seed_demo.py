@@ -6,20 +6,7 @@ from django.db import transaction
 from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
 from apps.inventory.models import Warehouse
-
-ROLES = [
-    ("system-administrator", "System Administrator"),
-    ("requestor", "Requestor"),
-    ("pr-creator", "PR Creator"),
-    ("procurement-odm", "ODM"),
-    ("procurement-specialist", "Procurement Specialist"),
-    ("procurement-site-lead", "Procurement Site Lead"),
-    ("procurement-strategic-lead", "Strategic Lead"),
-    ("stockroom", "Stockroom"),
-    ("stockroom-lead", "Stockroom Lead"),
-    ("invoice-intake-coordinator", "Invoice Intake Coordinator"),
-    ("finance", "Finance"),
-]
+from common.roles import ROLE_DEFINITIONS as ROLES
 
 DEMO_USERS = [
     ("admin", "System Administrator", "system-administrator", True),

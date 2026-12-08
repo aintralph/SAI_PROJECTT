@@ -9,6 +9,7 @@ from django.utils import timezone
 from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
 from apps.inventory.models import Warehouse
+from common.roles import ROLE_DEFINITIONS as ROLES
 
 USERS = [
     {
@@ -167,23 +168,18 @@ USERS = [
     },
 ]
 
-ROLES = [
-    ("system-administrator", "System Administrator"),
-    ("requestor", "Requestor"),
-    ("pr-creator", "PR Creator"),
-    ("procurement-odm", "ODM"),
-    ("procurement-specialist", "Procurement Specialist"),
-    ("procurement-site-lead", "Procurement Site Lead"),
-    ("procurement-strategic-lead", "Strategic Lead"),
-    ("stockroom", "Stockroom"),
-    ("stockroom-lead", "Stockroom Lead"),
-    ("invoice-intake-coordinator", "Invoice Intake Coordinator"),
-    ("finance", "Finance"),
-]
-
 
 class Command(BaseCommand):
     help = "Seed the clean workspace users, groups, and application metadata."
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--users",
+            help=(
+                "Comma-separated usernames to create or update. "
+                "Defaults to every seeded user."
+            ),
+        )
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -233,8 +229,26 @@ class Command(BaseCommand):
         for slug, label in ROLES:
             Group.objects.get_or_create(name=slug)
 
+        users_to_seed = USERS
+        selected = options.get("users")
+        if selected:
+            wanted = {
+                name.strip() for name in selected.split(",") if name.strip()
+            }
+            users_to_seed = [
+                data for data in USERS if data["username"] in wanted
+            ]
+            missing = wanted - {data["username"] for data in users_to_seed}
+            if missing:
+                self.stdout.write(
+                    self.style.WARNING(
+                        "Unknown seeded usernames: "
+                        + ", ".join(sorted(missing))
+                    )
+                )
+
         User = get_user_model()
-        for data in USERS:
+        for data in users_to_seed:
             user, _ = User.objects.get_or_create(
                 username=data["username"],
                 defaults={"email": data["email"]},
@@ -272,7 +286,7 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Created {len(USERS)} users, {len(ROLES)} roles, "
-                "tenant/site/warehouse, catalog, and roles."
+                f"Created/updated {len(users_to_seed)} users, "
+                f"{len(ROLES)} roles, tenant/site/warehouse, catalog, and roles."
             )
         )

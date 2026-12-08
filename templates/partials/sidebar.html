@@ -13,8 +13,10 @@
          href="{% url 'dashboard:home' %}">Dashboard</a>
       <a class="nav-item{% if request.resolver_match.namespace == 'workflow' %} on{% endif %}"
          href="{% url 'workflow:tasks' %}">My tasks</a>
-      <a class="nav-item{% if request.resolver_match.namespace == 'requisitions' %} on{% endif %}"
-         href="{% url 'requisitions:list' %}">Requisitions</a>
+      {% if can_view_requisitions %}
+        <a class="nav-item{% if request.resolver_match.namespace == 'requisitions' %} on{% endif %}"
+           href="{% url 'requisitions:list' %}">Requisitions</a>
+      {% endif %}
       {% if can_procure %}
         <a class="nav-item{% if request.resolver_match.namespace == 'sourcing' %} on{% endif %}"
            href="{% url 'sourcing:home' %}">Sourcing</a>

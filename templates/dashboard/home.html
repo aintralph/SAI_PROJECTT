@@ -2,7 +2,9 @@
 {% block title %}Dashboard | SAI Platform{% endblock %}
 {% block crumb %}Dashboard{% endblock %}
 {% block topbar_actions %}
-  <a class="btn btn-ghost" href="{% url 'requisitions:create' %}">New requisition</a>
+  {% if can_create_requisition %}
+    <a class="btn btn-ghost" href="{% url 'requisitions:create' %}">New requisition</a>
+  {% endif %}
 {% endblock %}
 {% block content %}
 <div class="page-head">
@@ -20,48 +22,70 @@
 
 <div class="cols">
   <div class="stack">
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Recent requisitions</h2>
-        <a class="count" href="{% url 'requisitions:list' %}">View all</a>
-      </div>
-      <div class="table-scroll">
-        <table>
-          <thead><tr><th>Reference</th><th>Requester</th><th>Status</th><th>Created</th></tr></thead>
-          <tbody>
-            {% for requisition in recent %}
-              <tr>
-                <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
-                <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
-                <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
-                <td>{{ requisition.created_at|date:"Y-m-d H:i" }}</td>
-              </tr>
+    {% if can_view_requisitions or can_procure %}
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Recent requisitions</h2>
+          {% if can_view_requisitions %}
+            <a class="count" href="{% url 'requisitions:list' %}">View all</a>
+          {% endif %}
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Reference</th><th>Requester</th><th>Status</th><th>Created</th></tr></thead>
+            <tbody>
+              {% for requisition in recent %}
+                <tr>
+                  <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
+                  <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
+                  <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
+                  <td>{{ requisition.created_at|date:"Y-m-d H:i" }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="4"><div class="empty"><h3>No requisitions yet</h3><p>Create the first request to start the workflow.</p></div></td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {% else %}
+      <section class="panel">
+        <div class="panel-head"><h2>My queue</h2><span class="count">{{ queue|length }}</span></div>
+        <div class="panel-body">
+          <ul class="mini plain">
+            {% for item in queue %}
+              <li>
+                <span class="t"><b><a href="{{ item.url }}">{{ item.label }}</a></b></span>
+                <span class="mono">{{ item.count }}</span>
+              </li>
             {% empty %}
-              <tr><td colspan="4"><div class="empty"><h3>No requisitions yet</h3><p>Create the first request to start the workflow.</p></div></td></tr>
+              <li class="muted">No role-specific queue. Use My tasks or the workspace modules.</li>
             {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </section>
+          </ul>
+        </div>
+      </section>
+    {% endif %}
   </div>
 
   <aside class="stack">
-    <section class="panel">
-      <div class="panel-head"><h2>My queue</h2><span class="count">{{ queue|length }}</span></div>
-      <div class="panel-body">
-        <ul class="mini plain">
-          {% for item in queue %}
-            <li>
-              <span class="t"><b><a href="{{ item.url }}">{{ item.label }}</a></b></span>
-              <span class="mono">{{ item.count }}</span>
-            </li>
-          {% empty %}
-            <li class="muted">No role-specific queue. Use My tasks or the workspace modules.</li>
-          {% endfor %}
-        </ul>
-      </div>
-    </section>
-    <section class="panel mt">
+    {% if can_view_requisitions or can_procure %}
+      <section class="panel">
+        <div class="panel-head"><h2>My queue</h2><span class="count">{{ queue|length }}</span></div>
+        <div class="panel-body">
+          <ul class="mini plain">
+            {% for item in queue %}
+              <li>
+                <span class="t"><b><a href="{{ item.url }}">{{ item.label }}</a></b></span>
+                <span class="mono">{{ item.count }}</span>
+              </li>
+            {% empty %}
+              <li class="muted">No role-specific queue. Use My tasks or the workspace modules.</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </section>
+    {% endif %}
+    <section class="panel{% if can_view_requisitions or can_procure %} mt{% endif %}">
       <div class="panel-head"><h2>Requisition status</h2></div>
       <div class="panel-body">
         <ul class="mini plain">
@@ -76,7 +100,9 @@
     <section class="panel mt">
       <div class="panel-head"><h2>Quick actions</h2></div>
       <div class="panel-body stack-sm">
-        <a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>
+        {% if can_create_requisition %}
+          <a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>
+        {% endif %}
         <a class="btn btn-ghost" href="{% url 'workflow:tasks' %}">Open my tasks</a>
       </div>
     </section>

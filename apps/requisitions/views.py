@@ -12,7 +12,53 @@ from django.views.decorators.http import require_POST
 from apps.audit.services import record_event
 from apps.catalog.models import Material
 from common.ai import AIProviderError
-from common.permissions import has_any_role, is_staff
+from common.permissions import (
+    ROLE_ADMIN,
+    ROLE_ODM,
+    ROLE_PR_CREATOR,
+    ROLE_PROCUREMENT,
+    ROLE_REQUESTOR,
+    ROLE_SITE_LEAD,
+    ROLE_STRATEGIC_LEAD,
+    has_any_role,
+    is_staff,
+)
+
+REQUISITION_VIEW_ROLES = {
+    ROLE_REQUESTOR,
+    ROLE_PR_CREATOR,
+    ROLE_ODM,
+    ROLE_ADMIN,
+}
+REQUISITION_CREATE_ROLES = {
+    ROLE_REQUESTOR,
+    ROLE_PR_CREATOR,
+    ROLE_ADMIN,
+}
+REQUISITION_DETAIL_ROLES = REQUISITION_VIEW_ROLES | {
+    ROLE_PROCUREMENT,
+    ROLE_SITE_LEAD,
+    ROLE_STRATEGIC_LEAD,
+}
+
+
+def _require_requisition_access(user):
+    if not (has_any_role(user, REQUISITION_VIEW_ROLES) or is_staff(user)):
+        raise PermissionDenied("Requisition access is required.")
+
+
+def _require_requisition_create(user):
+    if not (has_any_role(user, REQUISITION_CREATE_ROLES) or is_staff(user)):
+        raise PermissionDenied("Requisition creation access is required.")
+
+
+def _require_requisition_detail(user, requisition):
+    if (
+        requisition.requester_id != user.id
+        and not has_any_role(user, REQUISITION_DETAIL_ROLES)
+        and not is_staff(user)
+    ):
+        raise PermissionDenied("Requisition access is required.")
 
 from .forms import RequisitionForm, RequisitionLineFormSet
 from .models import Requisition, RequisitionLine
@@ -35,6 +81,7 @@ def _tenant(request):
 
 @login_required
 def requisition_list(request):
+    _require_requisition_access(request.user)
     tenant = _tenant(request)
     queryset = (
         Requisition.objects.filter(tenant=tenant)
@@ -82,6 +129,7 @@ def requisition_list(request):
 
 @login_required
 def requisition_create(request):
+    _require_requisition_create(request.user)
     tenant = _tenant(request)
     requisition = Requisition(
         tenant=tenant,
@@ -194,6 +242,7 @@ def requisition_detail(request, public_id):
         public_id=public_id,
         tenant=tenant,
     )
+    _require_requisition_detail(request.user, requisition)
     can_approve = requisition.status in {
         Requisition.Status.SUBMITTED,
         Requisition.Status.IN_REVIEW,
@@ -230,6 +279,7 @@ def requisition_detail(request, public_id):
 def requisition_action(request, public_id):
     tenant = _tenant(request)
     requisition = get_object_or_404(Requisition, public_id=public_id, tenant=tenant)
+    _require_requisition_detail(request.user, requisition)
     action = request.POST.get("action", "")
     note = request.POST.get("note", "").strip()
     try:
@@ -290,6 +340,7 @@ def requisition_action(request, public_id):
 @login_required
 @require_POST
 def api_justification_draft(request):
+    _require_requisition_create(request.user)
     _tenant(request)
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
@@ -318,6 +369,7 @@ def api_justification_draft(request):
 @login_required
 @require_POST
 def api_spec_draft(request):
+    _require_requisition_create(request.user)
     _tenant(request)
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
