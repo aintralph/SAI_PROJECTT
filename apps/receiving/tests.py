@@ -41,7 +41,7 @@ class ReceivingFlowTests(TestCase):
         self.strategic_lead = self.make_user(
             "strategiclead", "procurement-strategic-lead"
         )
-        self.store = self.make_user("store", "storekeeper")
+        self.store = self.make_user("store", "stockroom")
         self.stockroom_lead = self.make_user(
             "stockroomlead", "stockroom-lead"
         )

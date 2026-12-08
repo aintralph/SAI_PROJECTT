@@ -33,7 +33,7 @@ def record_transition(requisition, actor, action, note=""):
 
 STOCKROOM_ROLES = {
     "stockroom-lead",
-    "storekeeper",
+    "stockroom",
     "system-administrator",
 }
 
@@ -256,7 +256,7 @@ def return_requisition(requisition, actor, note):
         entity_id=requisition.id,
         task_type="requisition_correction",
         title=f"Correct and resubmit {requisition.reference}",
-        role_name="requestor",
+        role_name="pr-creator",
         payload={"reference": requisition.reference, "reason": note},
     )
     record_event(

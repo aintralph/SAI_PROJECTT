@@ -10,25 +10,29 @@ from apps.inventory.models import Warehouse
 ROLES = [
     ("system-administrator", "System Administrator"),
     ("requestor", "Requestor"),
-    ("procurement-odm", "ODM Reviewer"),
+    ("pr-creator", "PR Creator"),
+    ("procurement-odm", "ODM"),
     ("procurement-specialist", "Procurement Specialist"),
     ("procurement-site-lead", "Procurement Site Lead"),
-    ("procurement-strategic-lead", "Procurement Strategic Lead"),
-    ("finance", "Finance"),
-    ("storekeeper", "Storekeeper"),
+    ("procurement-strategic-lead", "Strategic Lead"),
+    ("stockroom", "Stockroom"),
     ("stockroom-lead", "Stockroom Lead"),
+    ("invoice-intake-coordinator", "Invoice Intake Coordinator"),
+    ("finance", "Finance"),
 ]
 
 DEMO_USERS = [
     ("admin", "System Administrator", "system-administrator", True),
     ("requester", "Requestor", "requestor", False),
+    ("prcreator", "PR Creator", "pr-creator", False),
     ("procurement", "Procurement Specialist", "procurement-specialist", False),
-    ("odm", "ODM Reviewer", "procurement-odm", False),
+    ("odm", "ODM", "procurement-odm", False),
     ("sitelead", "Site Lead", "procurement-site-lead", False),
     ("strategiclead", "Strategic Lead", "procurement-strategic-lead", False),
-    ("finance", "Finance", "finance", False),
-    ("store", "Storekeeper", "storekeeper", False),
+    ("store", "Stockroom", "stockroom", False),
     ("stockroomlead", "Stockroom Lead", "stockroom-lead", False),
+    ("invoicecoord", "Invoice Intake Coordinator", "invoice-intake-coordinator", False),
+    ("finance", "Finance", "finance", False),
 ]
 
 

@@ -7,12 +7,15 @@ from django.core.exceptions import PermissionDenied
 
 ROLE_ADMIN = "system-administrator"
 ROLE_REQUESTOR = "requestor"
+ROLE_PR_CREATOR = "pr-creator"
 ROLE_ODM = "procurement-odm"
 ROLE_SITE_LEAD = "procurement-site-lead"
 ROLE_STRATEGIC_LEAD = "procurement-strategic-lead"
 ROLE_PROCUREMENT = "procurement-specialist"
+ROLE_STOCKROOM = "stockroom"
+ROLE_STOCKROOM_LEAD = "stockroom-lead"
+ROLE_INVOICE_INTAKE = "invoice-intake-coordinator"
 ROLE_FINANCE = "finance"
-ROLE_STOREKEEPER = "storekeeper"
 
 
 def has_any_role(user, roles):

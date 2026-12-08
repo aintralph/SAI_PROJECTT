@@ -19,7 +19,7 @@ from .services import (
 )
 
 RECEIVING_ROLES = {
-    "storekeeper",
+    "stockroom",
     "stockroom-lead",
     "procurement-specialist",
     "procurement-site-lead",

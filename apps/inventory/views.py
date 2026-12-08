@@ -10,7 +10,7 @@ from .forms import StockUrgencyForm
 from .models import StockBalance, StockMovement
 
 INVENTORY_ROLES = {
-    "storekeeper",
+    "stockroom",
     "stockroom-lead",
     "procurement-specialist",
     "procurement-site-lead",
@@ -18,7 +18,7 @@ INVENTORY_ROLES = {
     "system-administrator",
 }
 STOCK_REQUEST_ROLES = {
-    "storekeeper",
+    "stockroom",
     "stockroom-lead",
     "system-administrator",
 }

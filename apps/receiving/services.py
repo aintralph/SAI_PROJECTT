@@ -14,7 +14,7 @@ from common.permissions import has_any_role
 from .models import Delivery, DeliveryLine, Inspection, NonConformance
 
 RECEIVING_ROLES = {
-    "storekeeper",
+    "stockroom",
     "procurement-specialist",
     "procurement-site-lead",
     "procurement-strategic-lead",

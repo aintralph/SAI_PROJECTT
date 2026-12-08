@@ -21,7 +21,7 @@ def nav_access(request):
         "can_receive": bool(
             cached
             & {
-                "storekeeper",
+                "stockroom",
                 "stockroom-lead",
                 "procurement-specialist",
                 "procurement-site-lead",
@@ -35,7 +35,7 @@ def nav_access(request):
             cached
             & {
                 "stockroom-lead",
-                "storekeeper",
+                "stockroom",
                 "procurement-specialist",
                 "procurement-site-lead",
                 "procurement-strategic-lead",

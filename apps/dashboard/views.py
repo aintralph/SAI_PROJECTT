@@ -93,7 +93,7 @@ def home(request):
                 "url": "/purchasing/?status=pending_strategic_lead",
             }
         )
-    if roles & {"storekeeper", "stockroom-lead"} or request.user.is_staff:
+    if roles & {"stockroom", "stockroom-lead"} or request.user.is_staff:
         queue.append(
             {
                 "label": "Deliveries pending inspection",
@@ -104,7 +104,7 @@ def home(request):
                 "url": "/receiving/",
             }
         )
-    if "requestor" in roles:
+    if roles & {"requestor", "pr-creator"}:
         queue.append(
             {
                 "label": "My drafts and returned PRs",
