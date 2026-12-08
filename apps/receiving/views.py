@@ -8,24 +8,21 @@ from django.views.decorators.http import require_POST
 
 from apps.inventory.models import Warehouse
 from apps.purchasing.models import PurchaseOrder
-from common.permissions import has_any_role
+from common.access import (
+    can_acknowledge_delivery,
+    can_inspect_delivery,
+    can_record_delivery,
+    can_view_delivery,
+    can_view_own_deliveries,
+    can_view_receiving,
+)
 
 from .models import Delivery
 from .services import (
-    INSPECTION_ROLES,
+    acknowledge_delivery_end_user,
     inspect_delivery,
     record_delivery,
-    receive_delivery,
 )
-
-RECEIVING_ROLES = {
-    "stockroom",
-    "stockroom-lead",
-    "procurement-specialist",
-    "procurement-site-lead",
-    "procurement-strategic-lead",
-    "system-administrator",
-}
 
 
 def _tenant(request):
@@ -36,20 +33,23 @@ def _tenant(request):
 
 
 def _require_receiving(user):
-    if not (
-        has_any_role(user, RECEIVING_ROLES)
-        or getattr(user, "is_staff", False)
-        or getattr(user, "is_superuser", False)
-    ):
+    if not can_view_receiving(user):
         raise PermissionDenied("Receiving access is required.")
 
 
-def _can_inspect(user):
-    return bool(
-        has_any_role(user, INSPECTION_ROLES)
-        or getattr(user, "is_staff", False)
-        or getattr(user, "is_superuser", False)
-    )
+def _require_record_delivery(user):
+    if not can_record_delivery(user):
+        raise PermissionDenied("Stockroom delivery-recording access is required.")
+
+
+def _require_inspection(user):
+    if not can_inspect_delivery(user):
+        raise PermissionDenied("Stockroom Lead inspection access is required.")
+
+
+def _require_delivery_view(user, delivery):
+    if not can_view_delivery(user, delivery):
+        raise PermissionDenied("Delivery access is required.")
 
 
 @login_required
@@ -77,14 +77,43 @@ def receiving_home(request):
             "awaiting": awaiting,
             "deliveries": deliveries,
             "pending_inspection": pending,
-            "can_inspect": _can_inspect(request.user),
+            "can_record_delivery": can_record_delivery(request.user),
+            "can_inspect": can_inspect_delivery(request.user),
         },
     )
 
 
 @login_required
+def my_deliveries(request):
+    """Requestor-scoped delivery acceptance/dispute queue."""
+
+    if not can_view_own_deliveries(request.user):
+        raise PermissionDenied("End-user delivery access is required.")
+    tenant = _tenant(request)
+    deliveries = (
+        Delivery.objects.filter(
+            tenant=tenant,
+            purchase_order__requisition__requester=request.user,
+        )
+        .select_related(
+            "purchase_order",
+            "purchase_order__requisition",
+            "supplier",
+            "warehouse",
+        )
+        .prefetch_related("lines")
+        .order_by("-received_at")
+    )
+    return render(
+        request,
+        "receiving/my_deliveries.html",
+        {"deliveries": deliveries},
+    )
+
+
+@login_required
 def delivery_create(request, public_id):
-    _require_receiving(request.user)
+    _require_record_delivery(request.user)
     tenant = _tenant(request)
     po = get_object_or_404(
         PurchaseOrder.objects.select_related("supplier", "site").prefetch_related(
@@ -161,9 +190,7 @@ def delivery_create(request, public_id):
 
 @login_required
 def delivery_inspect(request, public_id):
-    _require_receiving(request.user)
-    if not _can_inspect(request.user):
-        raise PermissionDenied("Stockroom Lead inspection access is required.")
+    _require_inspection(request.user)
     tenant = _tenant(request)
     delivery = get_object_or_404(
         Delivery.objects.select_related(
@@ -215,11 +242,14 @@ def delivery_inspect(request, public_id):
 
 @login_required
 def delivery_detail(request, public_id):
-    _require_receiving(request.user)
     tenant = _tenant(request)
     delivery = get_object_or_404(
         Delivery.objects.select_related(
-            "purchase_order", "supplier", "warehouse", "site"
+            "purchase_order",
+            "purchase_order__requisition",
+            "supplier",
+            "warehouse",
+            "site",
         ).prefetch_related(
             "lines__purchase_order_line__material",
             "lines__inspection",
@@ -228,12 +258,57 @@ def delivery_detail(request, public_id):
         public_id=public_id,
         tenant=tenant,
     )
+    _require_delivery_view(request.user, delivery)
+    can_inspect = (
+        can_inspect_delivery(request.user)
+        and delivery.status == Delivery.Status.PENDING_INSPECTION
+    )
+    can_end_user_act = (
+        can_acknowledge_delivery(request.user, delivery)
+        and delivery.status
+        in {
+            Delivery.Status.ACCEPTED,
+            Delivery.Status.PARTIALLY_ACCEPTED,
+            Delivery.Status.REJECTED,
+        }
+        and delivery.end_user_status == Delivery.EndUserStatus.PENDING
+    )
     return render(
         request,
         "receiving/detail.html",
         {
             "delivery": delivery,
-            "can_inspect": _can_inspect(request.user)
-            and delivery.status == Delivery.Status.PENDING_INSPECTION,
+            "can_inspect": can_inspect,
+            "can_record_delivery": can_record_delivery(request.user),
+            "can_end_user_act": can_end_user_act,
         },
     )
+
+
+@login_required
+@require_POST
+def end_user_action(request, public_id):
+    tenant = _tenant(request)
+    delivery = get_object_or_404(
+        Delivery.objects.select_related(
+            "purchase_order__requisition", "supplier", "warehouse"
+        ),
+        public_id=public_id,
+        tenant=tenant,
+    )
+    if not can_acknowledge_delivery(request.user, delivery):
+        raise PermissionDenied("End-user delivery acknowledgement is required.")
+    decision = request.POST.get("decision", "")
+    note = request.POST.get("note", "").strip()
+    try:
+        acknowledge_delivery_end_user(
+            actor=request.user,
+            delivery=delivery,
+            decision=decision,
+            note=note,
+        )
+    except ValidationError as exc:
+        messages.error(request, "; ".join(exc.messages))
+    else:
+        messages.success(request, f"{delivery.reference}: end-user decision recorded.")
+    return redirect(delivery)

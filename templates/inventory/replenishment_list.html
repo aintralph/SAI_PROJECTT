@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Replenishment requests | Inventory{% endblock %}
+{% block crumb %}Inventory / Replenishments{% endblock %}
+{% block topbar_actions %}
+  {% if can_request_replenishment %}
+    <a class="btn" href="{% url 'inventory:stock_request' %}">New replenishment request</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Replenishment requests</h1><p>Stockroom requests awaiting Stockroom Lead approval before Purchasing receives them.</p></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Requests</h2><span class="count">{{ requests|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th><th>Requested by</th><th>Status</th><th>Requisition</th><th>Decision</th></tr></thead>
+      <tbody>
+        {% for request in requests %}
+          <tr>
+            <td>{{ request.reference }}</td>
+            <td>{{ request.material.code }} · {{ request.material.name }}</td>
+            <td>{{ request.quantity|clean_number }} {{ request.material.unit }}</td>
+            <td>{{ request.requested_by.get_username }}</td>
+            <td><span class="badge badge-neutral">{{ request.get_status_display }}</span></td>
+            <td>
+              {% if request.requisition %}
+                <a href="{{ request.requisition.get_absolute_url }}">{{ request.requisition.reference }}</a>
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              {% if request.status == "pending" and can_approve %}
+                <form method="post" action="{% url 'inventory:replenishment_action' request.public_id %}" class="inline-form">
+                  {% csrf_token %}
+                  <input class="input" type="text" name="note" placeholder="Decision note">
+                  <button class="btn" type="submit" name="decision" value="approve">Approve</button>
+                  <button class="btn btn-ghost" type="submit" name="decision" value="hold">Hold</button>
+                  <button class="btn btn-ghost" type="submit" name="decision" value="reject">Reject</button>
+                </form>
+              {% else %}
+                {{ request.decision_note|default:"—" }}
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7"><div class="empty"><h3>No replenishment requests</h3><p>Stockroom requests will appear here for Lead approval.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

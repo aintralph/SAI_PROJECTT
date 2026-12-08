@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "apps.purchasing",
     "apps.receiving",
     "apps.inventory",
+    "apps.invoicing",
     "apps.workflow",
     "apps.audit",
     "apps.dashboard",
@@ -67,6 +68,7 @@ TEMPLATES = [
                 "common.context_processors.user_profile",
                 "common.nav_context.nav_access",
             ],
+            "builtins": ["common.templatetags.formatting"],
         },
     }
 ]

@@ -4,24 +4,23 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from common.permissions import has_any_role
+from common.access import (
+    CAP_VIEW_PO_REFERENCE,
+    CAP_VIEW_RECEIPT_REFERENCE,
+    can_approve_po,
+    can_manage_po,
+    can_record_delivery,
+    can_view_purchasing,
+    user_capabilities,
+)
 
 from .models import PurchaseOrder
 from .services import (
-    STRATEGIC_LEAD,
-    SITE_LEAD,
     acknowledge_po,
     approve_po,
     reject_po,
     send_po,
 )
-
-PROCUREMENT_ROLES = {
-    "procurement-specialist",
-    "procurement-site-lead",
-    "procurement-strategic-lead",
-    "system-administrator",
-}
 
 
 def _tenant(request):
@@ -31,18 +30,23 @@ def _tenant(request):
     return profile.tenant
 
 
-def _require_procurement(user):
-    if not (
-        has_any_role(user, PROCUREMENT_ROLES)
-        or getattr(user, "is_staff", False)
-        or getattr(user, "is_superuser", False)
-    ):
-        raise PermissionDenied("Procurement access is required.")
+def _can_view_po_module(user):
+    caps = user_capabilities(user)
+    return (
+        can_view_purchasing(user)
+        or CAP_VIEW_PO_REFERENCE in caps
+        or CAP_VIEW_RECEIPT_REFERENCE in caps
+    )
+
+
+def _require_po_view(user):
+    if not _can_view_po_module(user):
+        raise PermissionDenied("Purchasing access is required.")
 
 
 @login_required
 def po_list(request):
-    _require_procurement(request.user)
+    _require_po_view(request.user)
     tenant = _tenant(request)
     status = request.GET.get("status", "").strip()
     queryset = (
@@ -52,20 +56,32 @@ def po_list(request):
     )
     if status:
         queryset = queryset.filter(status=status)
+    can_manage = can_manage_po(request.user)
+    items = list(queryset[:200])
+    for po in items:
+        if can_approve_po(request.user, po):
+            po.action_label = "Review"
+        elif can_manage and po.status == PurchaseOrder.Status.APPROVED:
+            po.action_label = "Send"
+        elif can_manage and po.status == PurchaseOrder.Status.SENT:
+            po.action_label = "Acknowledge"
+        else:
+            po.action_label = "View"
     return render(
         request,
         "purchasing/list.html",
         {
-            "purchase_orders": queryset[:200],
+            "purchase_orders": items,
             "statuses": PurchaseOrder.Status.choices,
             "selected_status": status,
+            "can_manage_po": can_manage,
         },
     )
 
 
 @login_required
 def po_detail(request, public_id):
-    _require_procurement(request.user)
+    _require_po_view(request.user)
     tenant = _tenant(request)
     po = get_object_or_404(
         PurchaseOrder.objects.select_related(
@@ -78,36 +94,32 @@ def po_detail(request, public_id):
         public_id=public_id,
         tenant=tenant,
     )
-    roles = set(request.user.groups.values_list("name", flat=True))
-    can_site = SITE_LEAD in roles or request.user.is_staff or request.user.is_superuser
-    can_strategic = (
-        STRATEGIC_LEAD in roles or request.user.is_staff or request.user.is_superuser
-    )
-    can_approve = (
-        po.status == PurchaseOrder.Status.PENDING_SITE_LEAD and can_site
-    ) or (
-        po.status == PurchaseOrder.Status.PENDING_STRATEGIC_LEAD
-        and can_strategic
-    )
-    can_send = po.status == PurchaseOrder.Status.APPROVED and (
-        has_any_role(request.user, PROCUREMENT_ROLES)
-        or request.user.is_staff
-        or request.user.is_superuser
-    )
-    can_acknowledge = po.status == PurchaseOrder.Status.SENT and (
-        has_any_role(request.user, PROCUREMENT_ROLES)
-        or request.user.is_staff
-        or request.user.is_superuser
-    )
     return render(
         request,
         "purchasing/detail.html",
         {
             "po": po,
-            "can_approve": can_approve,
-            "can_send": can_send,
-            "can_acknowledge": can_acknowledge,
+            "can_approve": can_approve_po(request.user, po),
+            "can_review_po": can_approve_po(request.user, po)
+            and po.status == PurchaseOrder.Status.PENDING_SITE_LEAD,
+            "can_final_approve": can_approve_po(request.user, po)
+            and po.status == PurchaseOrder.Status.PENDING_STRATEGIC_LEAD,
+            "can_send": po.status == PurchaseOrder.Status.APPROVED
+            and can_manage_po(request.user),
+            "can_acknowledge": po.status == PurchaseOrder.Status.SENT
+            and can_manage_po(request.user),
+            "can_record_delivery": can_record_delivery(request.user)
+            and po.status
+            in {
+                PurchaseOrder.Status.APPROVED,
+                PurchaseOrder.Status.SENT,
+                PurchaseOrder.Status.CONFIRMED,
+                PurchaseOrder.Status.PARTIALLY_RECEIVED,
+            },
             "current_approval": po.current_approval,
+            "deliveries": po.deliveries.select_related("warehouse").order_by(
+                "-received_at"
+            ),
         },
     )
 
@@ -115,7 +127,7 @@ def po_detail(request, public_id):
 @login_required
 @require_POST
 def po_action(request, public_id):
-    _require_procurement(request.user)
+    _require_po_view(request.user)
     tenant = _tenant(request)
     po = get_object_or_404(PurchaseOrder, public_id=public_id, tenant=tenant)
     action = request.POST.get("action", "")

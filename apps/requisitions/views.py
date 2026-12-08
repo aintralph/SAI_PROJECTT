@@ -11,54 +11,19 @@ from django.views.decorators.http import require_POST
 
 from apps.audit.services import record_event
 from apps.catalog.models import Material
-from common.ai import AIProviderError
-from common.permissions import (
-    ROLE_ADMIN,
-    ROLE_ODM,
-    ROLE_PR_CREATOR,
-    ROLE_PROCUREMENT,
-    ROLE_REQUESTOR,
-    ROLE_SITE_LEAD,
-    ROLE_STRATEGIC_LEAD,
-    has_any_role,
-    is_staff,
+from common.access import (
+    CAP_MANAGE_SOURCING,
+    CAP_VIEW_ALL_REQUISITIONS,
+    CAP_VIEW_OPERATIONS,
+    can_approve_requisition,
+    can_cancel_requisition,
+    can_create_requisition,
+    can_manage_requisition,
+    can_view_requisition,
+    can_view_requisition_list,
+    user_capabilities,
 )
-
-REQUISITION_VIEW_ROLES = {
-    ROLE_REQUESTOR,
-    ROLE_PR_CREATOR,
-    ROLE_ODM,
-    ROLE_ADMIN,
-}
-REQUISITION_CREATE_ROLES = {
-    ROLE_REQUESTOR,
-    ROLE_PR_CREATOR,
-    ROLE_ADMIN,
-}
-REQUISITION_DETAIL_ROLES = REQUISITION_VIEW_ROLES | {
-    ROLE_PROCUREMENT,
-    ROLE_SITE_LEAD,
-    ROLE_STRATEGIC_LEAD,
-}
-
-
-def _require_requisition_access(user):
-    if not (has_any_role(user, REQUISITION_VIEW_ROLES) or is_staff(user)):
-        raise PermissionDenied("Requisition access is required.")
-
-
-def _require_requisition_create(user):
-    if not (has_any_role(user, REQUISITION_CREATE_ROLES) or is_staff(user)):
-        raise PermissionDenied("Requisition creation access is required.")
-
-
-def _require_requisition_detail(user, requisition):
-    if (
-        requisition.requester_id != user.id
-        and not has_any_role(user, REQUISITION_DETAIL_ROLES)
-        and not is_staff(user)
-    ):
-        raise PermissionDenied("Requisition access is required.")
+from common.ai import AIProviderError
 
 from .forms import RequisitionForm, RequisitionLineFormSet
 from .models import Requisition, RequisitionLine
@@ -70,6 +35,21 @@ from .services import (
     submit_requisition,
 )
 from .spec_ai import draft_justification, draft_specification
+
+
+def _require_requisition_access(user):
+    if not can_view_requisition_list(user):
+        raise PermissionDenied("Requisition access is required.")
+
+
+def _require_requisition_create(user):
+    if not can_create_requisition(user):
+        raise PermissionDenied("Requisition creation access is required.")
+
+
+def _require_requisition_detail(user, requisition):
+    if not can_view_requisition(user, requisition):
+        raise PermissionDenied("Requisition access is required.")
 
 
 def _tenant(request):
@@ -101,6 +81,20 @@ def requisition_list(request):
         )
         .order_by("urgency_rank", "-created_at")
     )
+    capabilities = user_capabilities(request.user)
+    if not (
+        CAP_VIEW_ALL_REQUISITIONS in capabilities
+        or CAP_VIEW_OPERATIONS in capabilities
+    ):
+        queryset = queryset.filter(requester=request.user)
+    is_odm = can_approve_requisition(request.user)
+    if is_odm:
+        queryset = queryset.filter(
+            status__in=[
+                Requisition.Status.SUBMITTED,
+                Requisition.Status.IN_REVIEW,
+            ]
+        )
     status = request.GET.get("status", "").strip()
     query = request.GET.get("q", "").strip()
     if status:
@@ -115,14 +109,31 @@ def requisition_list(request):
             | Q(lines__material__name__icontains=query)
             | Q(lines__material__code__icontains=query)
         ).distinct()
+    if is_odm:
+        statuses = [(Requisition.Status.SUBMITTED, "Open")]
+    else:
+        statuses = Requisition.Status.choices
+    can_source = CAP_MANAGE_SOURCING in capabilities
+    items = list(queryset[:200])
+    for req in items:
+        if is_odm:
+            req.action_label = "Review"
+        elif can_source and req.status in {
+            Requisition.Status.APPROVED,
+            Requisition.Status.URGENT,
+        }:
+            req.action_label = "Source"
+        else:
+            req.action_label = "View"
     return render(
         request,
         "requisitions/list.html",
         {
-            "requisitions": queryset[:200],
-            "statuses": Requisition.Status.choices,
+            "requisitions": items,
+            "statuses": statuses,
             "selected_status": status,
             "query": query,
+            "is_odm": is_odm,
         },
     )
 
@@ -243,29 +254,22 @@ def requisition_detail(request, public_id):
         tenant=tenant,
     )
     _require_requisition_detail(request.user, requisition)
-    can_approve = requisition.status in {
+    is_owner = requisition.requester_id == request.user.id
+    can_edit = can_manage_requisition(request.user, requisition)
+    can_approve = can_approve_requisition(request.user) and requisition.status in {
         Requisition.Status.SUBMITTED,
         Requisition.Status.IN_REVIEW,
-    } and has_any_role(
-        request.user,
-        {
-            "procurement-odm",
-            "procurement-site-lead",
-            "procurement-strategic-lead",
-        },
-    )
-    is_owner = requisition.requester_id == request.user.id
+    }
     return render(
         request,
         "requisitions/detail.html",
         {
             "requisition": requisition,
             "can_approve": can_approve,
-            "can_edit": requisition.can_edit and is_owner,
-            "can_submit": requisition.can_edit and is_owner,
-            "can_cancel": is_owner
-            and requisition.status
-            not in {Requisition.Status.APPROVED, Requisition.Status.CANCELLED},
+            "can_edit": can_edit,
+            "can_submit": can_edit,
+            "can_cancel": can_cancel_requisition(request.user, requisition),
+            "is_owner": is_owner,
             "total_estimated": sum(
                 (line.line_total for line in requisition.lines.all()),
                 start=Decimal("0"),
@@ -284,49 +288,14 @@ def requisition_action(request, public_id):
     note = request.POST.get("note", "").strip()
     try:
         if action == "submit":
-            if requisition.requester_id != request.user.id and not is_staff(
-                request.user
-            ):
-                raise PermissionDenied
             submit_requisition(requisition, request.user, note)
         elif action == "approve":
-            if not has_any_role(
-                request.user,
-                {
-                    "procurement-odm",
-                    "procurement-site-lead",
-                    "procurement-strategic-lead",
-                },
-            ) and not is_staff(request.user):
-                raise PermissionDenied
             approve_requisition(requisition, request.user, note)
         elif action == "return":
-            if not has_any_role(
-                request.user,
-                {
-                    "procurement-odm",
-                    "procurement-site-lead",
-                    "procurement-strategic-lead",
-                },
-            ) and not is_staff(request.user):
-                raise PermissionDenied
             return_requisition(requisition, request.user, note)
         elif action == "reject":
-            if not has_any_role(
-                request.user,
-                {
-                    "procurement-odm",
-                    "procurement-site-lead",
-                    "procurement-strategic-lead",
-                },
-            ) and not is_staff(request.user):
-                raise PermissionDenied
             reject_requisition(requisition, request.user, note)
         elif action == "cancel":
-            if requisition.requester_id != request.user.id and not is_staff(
-                request.user
-            ):
-                raise PermissionDenied
             cancel_requisition(requisition, request.user, note)
         else:
             raise ValidationError("Unknown action.")

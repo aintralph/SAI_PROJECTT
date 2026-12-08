@@ -23,13 +23,18 @@ class RFQForm(forms.ModelForm):
                 status__in=[
                     Requisition.Status.APPROVED,
                     Requisition.Status.URGENT,
-                    Requisition.Status.SOURCING,
                 ],
             ).select_related("requester").order_by(
                 "-is_urgent", "-urgency_source", "-created_at"
             )
-        self.fields["requisition"].label = "Approved requisition"
-        self.fields["requisition"].empty_label = "— choose an approved requisition —"
+        self.fields["requisition"].label = "Requisition"
+        self.fields["requisition"].empty_label = "— choose an approved or urgent requisition —"
+        self.fields["due_at"].label = "Quotation due date"
+        self.fields["notes"].label = "Notes / supplier instructions"
+        self.fields["notes"].widget.attrs.setdefault(
+            "placeholder",
+            "Include delivery terms, sample requirements, or food-safety/technical documents.",
+        )
         for field in self.fields.values():
             field.widget.attrs.setdefault("class", "input")
 

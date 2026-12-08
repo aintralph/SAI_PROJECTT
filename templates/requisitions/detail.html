@@ -1,11 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ requisition.reference }} | SAI Platform{% endblock %}
 {% block crumb %}Requisitions / {{ requisition.reference }}{% endblock %}
-{% block topbar_actions %}
-  {% if can_procure and requisition.status == "approved" %}
-    <a class="btn" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
-  {% endif %}
-{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -13,6 +8,11 @@
     <p>Requested by {{ requisition.requester.get_full_name|default:requisition.requester.get_username }} · {{ requisition.created_at|date:"Y-m-d H:i" }}</p>
   </div>
   <div class="actions">
+    {% if can_manage_sourcing %}
+      {% if requisition.status == "approved" or requisition.status == "urgent" %}
+        <a class="btn" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
+      {% endif %}
+    {% endif %}
     {% if requisition.is_urgent %}
       <span class="badge badge-neutral">Urgent · {{ requisition.get_urgency_source_display }}</span>
     {% endif %}
@@ -40,15 +40,15 @@
                   {% if line.item_type == "non_standard" %}<span class="muted"> · no catalog code</span>{% endif %}
                 </td>
                 <td>{{ line.specification|default:"—" }}</td>
-                <td>{{ line.quantity }} {{ line.unit }}</td>
-                <td>{{ line.estimated_unit_price }}</td>
-                <td>{{ line.line_total }}</td>
+                <td>{{ line.quantity|clean_number }} {{ line.unit }}</td>
+                <td>{{ line.estimated_unit_price|peso }}</td>
+                <td>{{ line.line_total|peso }}</td>
               </tr>
             {% empty %}
               <tr><td colspan="7"><div class="empty"><h3>No lines</h3><p>This requisition has no line items.</p></div></td></tr>
             {% endfor %}
           </tbody>
-          <tfoot><tr><th colspan="6">Estimated total</th><th>{{ total_estimated }}</th></tr></tfoot>
+          <tfoot><tr><th colspan="6">Estimated total</th><th>{{ total_estimated|peso }}</th></tr></tfoot>
         </table>
       </div>
     </section>

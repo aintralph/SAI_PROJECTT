@@ -31,6 +31,7 @@ class Command(BaseCommand):
                 return
 
             self._rename_legacy_storekeeper(cursor)
+            self._dissolve_legacy_pr_creator(cursor)
 
             for code, name in ROLE_DEFINITIONS:
                 cursor.execute(
@@ -87,6 +88,38 @@ class Command(BaseCommand):
             ON CONFLICT (user_id, role_id) DO NOTHING
             """,
             [stockroom[0], legacy[0]],
+        )
+        cursor.execute(
+            "DELETE FROM user_mgmt.roles WHERE id = %s", [legacy[0]]
+        )
+
+    def _dissolve_legacy_pr_creator(self, cursor):
+        """Merge pr-creator -> requestor and remove pr-creator from user_mgmt.roles."""
+        cursor.execute(
+            "SELECT id FROM user_mgmt.roles WHERE code = %s", ["pr-creator"]
+        )
+        legacy = cursor.fetchone()
+        if legacy is None:
+            return
+
+        cursor.execute(
+            "SELECT id FROM user_mgmt.roles WHERE code = %s", ["requestor"]
+        )
+        requestor = cursor.fetchone()
+        if requestor is not None:
+            cursor.execute(
+                """
+                INSERT INTO user_mgmt.user_roles
+                    (user_id, role_id, granted_by_user_id, granted_at, expires_at)
+                SELECT user_id, %s, granted_by_user_id, granted_at, expires_at
+                FROM user_mgmt.user_roles
+                WHERE role_id = %s
+                ON CONFLICT (user_id, role_id) DO NOTHING
+                """,
+                [requestor[0], legacy[0]],
+            )
+        cursor.execute(
+            "DELETE FROM user_mgmt.user_roles WHERE role_id = %s", [legacy[0]]
         )
         cursor.execute(
             "DELETE FROM user_mgmt.roles WHERE id = %s", [legacy[0]]

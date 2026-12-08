@@ -23,10 +23,10 @@
             {% for line in delivery.lines.all %}
               <tr>
                 <td>{{ line.purchase_order_line.description }}</td>
-                <td>{{ line.quantity_expected }}</td>
-                <td>{{ line.quantity_received }}</td>
-                <td>{{ line.quantity_accepted }}</td>
-                <td>{{ line.quantity_rejected }}</td>
+                <td>{{ line.quantity_expected|clean_number }}</td>
+                <td>{{ line.quantity_received|clean_number }}</td>
+                <td>{{ line.quantity_accepted|clean_number }}</td>
+                <td>{{ line.quantity_rejected|clean_number }}</td>
                 <td>{{ line.inspection.get_result_display|default:"—" }}</td>
                 <td>
                   {% for ncr in line.non_conformances.all %}
@@ -52,6 +52,31 @@
           <dt>Inspected</dt><dd>{{ delivery.inspected_at|date:"Y-m-d H:i"|default:"—" }}</dd>
         </dl>
         {% if delivery.notes %}<p class="note">{{ delivery.notes }}</p>{% endif %}
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>End-user acceptance</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Decision</dt><dd>{{ delivery.get_end_user_status_display }}</dd>
+          <dt>Recorded by</dt><dd>{{ delivery.end_user_checked_by.get_username|default:"—" }}</dd>
+          <dt>Recorded at</dt><dd>{{ delivery.end_user_checked_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+        {% if delivery.end_user_notes %}<p class="note">{{ delivery.end_user_notes }}</p>{% endif %}
+        {% if can_end_user_act %}
+          <form method="post" action="{% url 'receiving:end_user_action' delivery.public_id %}" class="stack">
+            {% csrf_token %}
+            <div class="field">
+              <label for="end-user-note">Note</label>
+              <textarea class="input" id="end-user-note" name="note" rows="2" placeholder="Condition, quantity or specification issue"></textarea>
+            </div>
+            <div class="actions">
+              <button class="btn" type="submit" name="decision" value="accepted">Accept delivery</button>
+              <button class="btn btn-ghost" type="submit" name="decision" value="disputed">Dispute delivery</button>
+            </div>
+          </form>
+        {% endif %}
       </div>
     </section>
   </aside>

@@ -27,13 +27,13 @@
               <tr>
                 <td>{{ line.line_no }}</td>
                 <td>{{ line.description }}</td>
-                <td>{{ line.quantity }} {{ line.unit }}</td>
-                <td>{{ po.currency }} {{ line.unit_price }}</td>
-                <td>{{ po.currency }} {{ line.line_total }}</td>
+                <td>{{ line.quantity|clean_number }} {{ line.unit }}</td>
+                <td>{{ line.unit_price|peso }}</td>
+                <td>{{ line.line_total|peso }}</td>
               </tr>
             {% endfor %}
           </tbody>
-          <tfoot><tr><th colspan="4">Total</th><th>{{ po.currency }} {{ po.total }}</th></tr></tfoot>
+          <tfoot><tr><th colspan="4">Total</th><th>{{ po.total|peso }}</th></tr></tfoot>
         </table>
       </div>
     </section>
@@ -53,6 +53,29 @@
         </ul>
       </div>
     </section>
+
+    <section class="panel mt">
+      <div class="panel-head"><h2>Deliveries</h2><span class="count">{{ deliveries|length }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Delivery</th><th>Warehouse</th><th>Status</th><th>End-user acceptance</th><th>Received</th><th>Action</th></tr></thead>
+          <tbody>
+            {% for delivery in deliveries %}
+              <tr>
+                <td><span class="mono">{{ delivery.reference }}</span></td>
+                <td>{{ delivery.warehouse.name }}</td>
+                <td><span class="badge badge-neutral">{{ delivery.get_status_display }}</span></td>
+                <td><span class="badge badge-neutral">{{ delivery.get_end_user_status_display }}</span></td>
+                <td>{{ delivery.received_at|date:"Y-m-d H:i" }}</td>
+                <td><a class="btn btn-sm" href="{{ delivery.get_absolute_url }}">View</a></td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6"><div class="empty"><h3>No deliveries recorded</h3><p>Stockroom receipts for this PO will appear here.</p></div></td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
   </div>
 
   <aside class="stack">
@@ -62,7 +85,7 @@
         <dl class="kv">
           <dt>Requisition</dt><dd><a href="{{ po.requisition.get_absolute_url }}">{{ po.requisition.reference }}</a></dd>
           <dt>Supplier</dt><dd>{{ po.supplier.name }}</dd>
-          <dt>Total</dt><dd>{{ po.currency }} {{ po.total }}</dd>
+          <dt>Total</dt><dd>{{ po.total|peso }}</dd>
           <dt>Created</dt><dd>{{ po.created_at|date:"Y-m-d H:i" }}</dd>
           <dt>Approved</dt><dd>{{ po.approved_at|date:"Y-m-d H:i"|default:"—" }}</dd>
           <dt>Sent</dt><dd>{{ po.sent_at|date:"Y-m-d H:i"|default:"—" }}</dd>

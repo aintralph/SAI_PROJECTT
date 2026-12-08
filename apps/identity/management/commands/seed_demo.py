@@ -11,7 +11,6 @@ from common.roles import ROLE_DEFINITIONS as ROLES
 DEMO_USERS = [
     ("admin", "System Administrator", "system-administrator", True),
     ("requester", "Requestor", "requestor", False),
-    ("prcreator", "PR Creator", "pr-creator", False),
     ("procurement", "Procurement Specialist", "procurement-specialist", False),
     ("odm", "ODM", "procurement-odm", False),
     ("sitelead", "Site Lead", "procurement-site-lead", False),

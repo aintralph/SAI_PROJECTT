@@ -3,23 +3,20 @@ from decimal import Decimal, InvalidOperation
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, DecimalField, F, IntegerField, Sum, Value, When
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
+from apps.catalog.models import Supplier
+from apps.inventory.models import StockBalance
+from apps.purchasing.models import PurchaseOrder
 from apps.requisitions.models import Requisition
-from common.permissions import has_any_role
+from common.access import can_manage_sourcing, can_view_sourcing
 
 from .forms import QuotationForm, RFQForm
 from .models import Quotation, RFQ
 from .services import award_quotation, create_rfq, record_quotation
-
-PROCUREMENT_ROLES = {
-    "procurement-specialist",
-    "procurement-site-lead",
-    "procurement-strategic-lead",
-    "system-administrator",
-}
 
 
 def _tenant(request):
@@ -29,26 +26,27 @@ def _tenant(request):
     return profile.tenant
 
 
-def _require_procurement(user):
-    if not (
-        has_any_role(user, PROCUREMENT_ROLES)
-        or getattr(user, "is_staff", False)
-        or getattr(user, "is_superuser", False)
-    ):
-        raise PermissionDenied("Procurement access is required.")
+def _require_sourcing_view(user):
+    if not can_view_sourcing(user):
+        raise PermissionDenied("Sourcing access is required.")
+
+
+def _require_sourcing_manage(user):
+    if not can_manage_sourcing(user):
+        raise PermissionDenied("Procurement Specialist sourcing access is required.")
 
 
 @login_required
 def sourcing_home(request):
-    _require_procurement(request.user)
+    _require_sourcing_view(request.user)
     tenant = _tenant(request)
+    can_manage = can_manage_sourcing(request.user)
     approved = (
         Requisition.objects.filter(
             tenant=tenant,
             status__in=[
                 Requisition.Status.APPROVED,
                 Requisition.Status.URGENT,
-                Requisition.Status.SOURCING,
             ],
         )
         .select_related("requester")
@@ -66,7 +64,7 @@ def sourcing_home(request):
         )
         .order_by("urgency_rank", "-created_at")
     )
-    rfqs = (
+    rfqs = list(
         RFQ.objects.filter(tenant=tenant)
         .select_related("requisition", "buyer")
         .prefetch_related("quotations")
@@ -76,25 +74,74 @@ def sourcing_home(request):
             "-created_at",
         )[:200]
     )
+    for rfq in rfqs:
+        quote_count = rfq.quotations.count()
+        if can_manage and rfq.is_open:
+            if quote_count == 0:
+                rfq.action_label = "Record quotation"
+                rfq.action_url = reverse(
+                    "sourcing:quotation_create", args=[rfq.public_id]
+                )
+            else:
+                rfq.action_label = "Compare & award"
+                rfq.action_url = rfq.get_absolute_url()
+        else:
+            rfq.action_label = "View"
+            rfq.action_url = rfq.get_absolute_url()
+
+    purchase_orders = []
+    if can_manage:
+        purchase_orders = list(
+            PurchaseOrder.objects.filter(tenant=tenant)
+            .select_related("supplier", "requisition")
+            .order_by("-created_at")[:100]
+        )
+        for po in purchase_orders:
+            if po.status == PurchaseOrder.Status.APPROVED:
+                po.action_label = "Send"
+            elif po.status == PurchaseOrder.Status.SENT:
+                po.action_label = "Acknowledge"
+            else:
+                po.action_label = "View"
+
     return render(
         request,
         "sourcing/home.html",
-        {"approved_requisitions": approved, "rfqs": rfqs},
+        {
+            "approved_requisitions": approved,
+            "rfqs": rfqs,
+            "purchase_orders": purchase_orders,
+            "can_manage_sourcing": can_manage,
+        },
     )
 
 
 @login_required
 def rfq_create(request):
-    _require_procurement(request.user)
+    _require_sourcing_manage(request.user)
     tenant = _tenant(request)
     initial = {}
-    requisition_id = request.GET.get("requisition")
-    if requisition_id:
-        selected = Requisition.objects.filter(
-            tenant=tenant, public_id=requisition_id
-        ).first()
+    requisition_param = (
+        request.POST.get("requisition")
+        if request.method == "POST"
+        else request.GET.get("requisition")
+    )
+    selected = None
+    if requisition_param:
+        eligible = Requisition.objects.select_related(
+            "requester"
+        ).prefetch_related("lines__material")
+        if str(requisition_param).isdigit():
+            selected = eligible.filter(
+                tenant=tenant, pk=int(requisition_param)
+            ).first()
+        else:
+            selected = eligible.filter(
+                tenant=tenant, public_id=requisition_param
+            ).first()
         if selected is not None:
             initial["requisition"] = selected.pk
+
     if request.method == "POST":
         form = RFQForm(request.POST, tenant=tenant)
         if form.is_valid():
@@ -112,12 +159,76 @@ def rfq_create(request):
                 return redirect(rfq)
     else:
         form = RFQForm(tenant=tenant, initial=initial)
-    return render(request, "sourcing/rfq_form.html", {"form": form})
+
+    selected_lines = []
+    all_standard_in_stock = False
+    estimated_total = Decimal("0")
+    if selected is not None:
+        lines = list(selected.lines.all())
+        estimated_total = sum(
+            (line.line_total for line in lines), start=Decimal("0")
+        )
+        material_ids = [
+            line.material_id for line in lines if line.material_id
+        ]
+        stock_by_material = {}
+        if material_ids:
+            rows = (
+                StockBalance.objects.filter(
+                    tenant=tenant, material_id__in=material_ids
+                )
+                .values("material_id")
+                .annotate(
+                    available=Sum(
+                        F("quantity_on_hand") - F("quantity_reserved"),
+                        output_field=DecimalField(
+                            max_digits=18, decimal_places=4
+                        ),
+                    )
+                )
+            )
+            stock_by_material = {
+                row["material_id"]: row["available"] or Decimal("0")
+                for row in rows
+            }
+        standard_lines = [line for line in lines if line.material_id]
+        all_standard_in_stock = bool(standard_lines) and all(
+            stock_by_material.get(line.material_id, Decimal("0"))
+            >= line.quantity
+            for line in standard_lines
+        )
+        selected_lines = [
+            {
+                "line": line,
+                "stock_available": (
+                    stock_by_material.get(line.material_id, Decimal("0"))
+                    if line.material_id
+                    else None
+                ),
+            }
+            for line in lines
+        ]
+
+    supplier_count = Supplier.objects.filter(
+        tenant=tenant, is_active=True
+    ).count()
+    return render(
+        request,
+        "sourcing/rfq_form.html",
+        {
+            "form": form,
+            "selected_requisition": selected,
+            "selected_lines": selected_lines,
+            "estimated_total": estimated_total,
+            "all_standard_in_stock": all_standard_in_stock,
+            "supplier_count": supplier_count,
+        },
+    )
 
 
 @login_required
 def rfq_detail(request, public_id):
-    _require_procurement(request.user)
+    _require_sourcing_view(request.user)
     tenant = _tenant(request)
     rfq = get_object_or_404(
         RFQ.objects.select_related("requisition", "buyer").prefetch_related(
@@ -144,14 +255,51 @@ def rfq_detail(request, public_id):
                 "compliant": all(line.is_compliant for line in lines),
             }
         )
+    requisition_lines = list(rfq.requisition.lines.all())
+    material_ids = [
+        line.material_id for line in requisition_lines if line.material_id
+    ]
+    stock_by_material = {}
+    if material_ids:
+        rows = (
+            StockBalance.objects.filter(
+                tenant=tenant, material_id__in=material_ids
+            )
+            .values("material_id")
+            .annotate(
+                available=Sum(
+                    F("quantity_on_hand") - F("quantity_reserved"),
+                    output_field=DecimalField(max_digits=18, decimal_places=4),
+                )
+            )
+        )
+        stock_by_material = {
+            row["material_id"]: row["available"] or Decimal("0")
+            for row in rows
+        }
+    requisition_line_rows = [
+        {
+            "line": line,
+            "stock_available": (
+                stock_by_material.get(line.material_id, Decimal("0"))
+                if line.material_id
+                else None
+            ),
+        }
+        for line in requisition_lines
+    ]
     return render(
         request,
         "sourcing/rfq_detail.html",
         {
             "rfq": rfq,
             "award": award,
-            "requisition_lines": rfq.requisition.lines.all(),
-            "can_award": rfq.is_open and award is None,
+            "requisition_lines": requisition_lines,
+            "requisition_line_rows": requisition_line_rows,
+            "can_award": can_manage_sourcing(request.user)
+            and rfq.is_open
+            and award is None,
+            "can_manage_sourcing": can_manage_sourcing(request.user),
             "quotation_rows": quotation_rows,
         },
     )
@@ -159,7 +307,7 @@ def rfq_detail(request, public_id):
 
 @login_required
 def quotation_create(request, public_id):
-    _require_procurement(request.user)
+    _require_sourcing_manage(request.user)
     tenant = _tenant(request)
     rfq = get_object_or_404(
         RFQ.objects.select_related("requisition").prefetch_related(
@@ -223,7 +371,7 @@ def quotation_create(request, public_id):
 @login_required
 @require_POST
 def award(request, public_id):
-    _require_procurement(request.user)
+    _require_sourcing_manage(request.user)
     tenant = _tenant(request)
     rfq = get_object_or_404(RFQ, public_id=public_id, tenant=tenant)
     quotation = get_object_or_404(

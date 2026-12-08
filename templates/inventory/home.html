@@ -2,15 +2,129 @@
 {% block title %}Inventory | SAI Platform{% endblock %}
 {% block crumb %}Inventory{% endblock %}
 {% block topbar_actions %}
-  {% if can_request_stock %}
+  {% if can_request_issue %}
+    <a class="btn" href="{% url 'inventory:issue_create' %}">Request stock issue</a>
+  {% elif can_request_stock %}
     <a class="btn" href="{% url 'inventory:stock_request' %}">Stock request</a>
   {% endif %}
 {% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Inventory</h1><p>Balances and stock movements across warehouses.</p></div>
+  <div><h1>Inventory</h1><p>Balances, stock movements, issues, and stockroom approvals.</p></div>
 </div>
+
+{% if pending_issues %}
 <section class="panel">
+  <div class="panel-head"><h2>Issues awaiting stockroom</h2><span class="count">{{ pending_issues|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th><th>Requester</th><th></th></tr></thead>
+      <tbody>
+        {% for issue in pending_issues %}
+          <tr>
+            <td>{{ issue.reference }}</td>
+            <td>{{ issue.material.code }} · {{ issue.material.name }}</td>
+            <td>{{ issue.quantity|clean_number }} {{ issue.unit }}</td>
+            <td>{{ issue.requester.get_username }}</td>
+            <td><a class="btn btn-ghost" href="{{ issue.get_absolute_url }}">Issue stock</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if pending_replenishments %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Replenishments awaiting approval</h2><span class="count">{{ pending_replenishments|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th><th>Requested by</th><th></th></tr></thead>
+      <tbody>
+        {% for request in pending_replenishments %}
+          <tr>
+            <td>{{ request.reference }}</td>
+            <td>{{ request.material.code }} · {{ request.material.name }}</td>
+            <td>{{ request.quantity|clean_number }} {{ request.material.unit }}</td>
+            <td>{{ request.requested_by.get_username }}</td>
+            <td><a class="btn btn-ghost" href="{% url 'inventory:replenishment_list' %}">Review</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if disputes %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Open issue disputes</h2><span class="count">{{ disputes|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Material</th><th>Requester</th><th>Dispute</th><th></th></tr></thead>
+      <tbody>
+        {% for issue in disputes %}
+          <tr>
+            <td>{{ issue.reference }}</td>
+            <td>{{ issue.material.code }} · {{ issue.material.name }}</td>
+            <td>{{ issue.requester.get_username }}</td>
+            <td>{{ issue.dispute_note|truncatechars:60 }}</td>
+            <td><a class="btn btn-ghost" href="{{ issue.get_absolute_url }}">Resolve</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if pending_adjustments %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Stock adjustments awaiting approval</h2><span class="count">{{ pending_adjustments|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Warehouse</th><th>Material</th><th>Delta</th><th>Requested by</th><th></th></tr></thead>
+      <tbody>
+        {% for adjustment in pending_adjustments %}
+          <tr>
+            <td>{{ adjustment.reference }}</td>
+            <td>{{ adjustment.warehouse.name }}</td>
+            <td>{{ adjustment.material.code }} · {{ adjustment.material.name }}</td>
+            <td>{{ adjustment.quantity_delta|clean_number }}</td>
+            <td>{{ adjustment.requested_by.get_username }}</td>
+            <td><a class="btn btn-ghost" href="{% url 'inventory:adjustment_list' %}">Review</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{% if my_issues %}
+<section class="panel mt">
+  <div class="panel-head"><h2>My stock issues</h2><span class="count">{{ my_issues|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for issue in my_issues %}
+          <tr>
+            <td>{{ issue.reference }}</td>
+            <td>{{ issue.material.code }} · {{ issue.material.name }}</td>
+            <td>{{ issue.quantity|clean_number }} {{ issue.unit }}</td>
+            <td><span class="badge badge-neutral">{{ issue.get_status_display }}</span></td>
+            <td><a class="btn btn-ghost" href="{{ issue.get_absolute_url }}">Open</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<section class="panel mt">
   <div class="panel-head">
     <h2>Balances</h2>
     <form class="inline" method="get">
@@ -26,9 +140,9 @@
           <tr>
             <td>{{ balance.material.code }} · {{ balance.material.name }}</td>
             <td>{{ balance.warehouse.name }}</td>
-            <td>{{ balance.quantity_on_hand }} {{ balance.material.unit }}</td>
-            <td>{{ balance.quantity_reserved }}</td>
-            <td>{{ balance.available }} {{ balance.material.unit }}</td>
+            <td>{{ balance.quantity_on_hand|clean_number }} {{ balance.material.unit }}</td>
+            <td>{{ balance.quantity_reserved|clean_number }}</td>
+            <td>{{ balance.available|clean_number }} {{ balance.material.unit }}</td>
             <td>{{ balance.last_movement_at|date:"Y-m-d H:i"|default:"—" }}</td>
           </tr>
         {% empty %}
@@ -51,7 +165,7 @@
             <td>{{ movement.get_movement_type_display }}</td>
             <td>{{ movement.material.code }} · {{ movement.material.name }}</td>
             <td>{{ movement.warehouse.name }}</td>
-            <td>{{ movement.quantity }} {{ movement.material.unit }}</td>
+            <td>{{ movement.quantity|clean_number }} {{ movement.material.unit }}</td>
             <td>{{ movement.reference|default:"—" }}</td>
           </tr>
         {% empty %}

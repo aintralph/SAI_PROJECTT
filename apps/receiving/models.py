@@ -17,6 +17,11 @@ class Delivery(BaseModel):
         REJECTED = "rejected", "Rejected"
         CLOSED = "closed", "Closed"
 
+    class EndUserStatus(models.TextChoices):
+        PENDING = "pending", "Awaiting end-user acceptance"
+        ACCEPTED = "accepted", "Accepted by end user"
+        DISPUTED = "disputed", "Disputed by end user"
+
     tenant = models.ForeignKey(
         "identity.Tenant", on_delete=models.CASCADE, related_name="deliveries"
     )
@@ -50,6 +55,21 @@ class Delivery(BaseModel):
     )
     received_at = models.DateTimeField(default=timezone.now)
     inspected_at = models.DateTimeField(null=True, blank=True)
+    end_user_status = models.CharField(
+        max_length=20,
+        choices=EndUserStatus.choices,
+        default=EndUserStatus.PENDING,
+        db_index=True,
+    )
+    end_user_checked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="delivery_acceptances",
+    )
+    end_user_checked_at = models.DateTimeField(null=True, blank=True)
+    end_user_notes = models.TextField(blank=True)
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

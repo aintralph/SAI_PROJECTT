@@ -3,7 +3,6 @@
 ROLE_DEFINITIONS = [
     ("system-administrator", "System Administrator"),
     ("requestor", "Requestor"),
-    ("pr-creator", "PR Creator"),
     ("procurement-odm", "ODM"),
     ("procurement-specialist", "Procurement Specialist"),
     ("procurement-site-lead", "Procurement Site Lead"),

@@ -1,11 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Dashboard | SAI Platform{% endblock %}
 {% block crumb %}Dashboard{% endblock %}
-{% block topbar_actions %}
-  {% if can_create_requisition %}
-    <a class="btn btn-ghost" href="{% url 'requisitions:create' %}">New requisition</a>
-  {% endif %}
-{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -15,18 +10,20 @@
 </div>
 
 <div class="kpi-grid">
-  <div class="kpi"><span>Open requisitions</span><strong>{{ stats.open_requisitions }}</strong></div>
-  <div class="kpi"><span>Approved requisitions</span><strong>{{ stats.approved_requisitions }}</strong></div>
-  <div class="kpi"><span>My tasks</span><strong>{{ stats.my_tasks }}</strong></div>
+  <div class="kpi"><span>{{ kpi_labels.first|default:"Open requisitions" }}</span><strong>{{ stats.open_requisitions }}</strong></div>
+  <div class="kpi"><span>{{ kpi_labels.second|default:"Approved requisitions" }}</span><strong>{{ stats.approved_requisitions }}</strong></div>
+  <div class="kpi"><span>{{ kpi_labels.third|default:"My tasks" }}</span><strong>{{ stats.my_tasks }}</strong></div>
 </div>
 
 <div class="cols">
   <div class="stack">
-    {% if can_view_requisitions or can_procure %}
+    {% if can_view_requisitions %}
       <section class="panel">
         <div class="panel-head">
-          <h2>Recent requisitions</h2>
-          {% if can_view_requisitions %}
+          <h2>{% if is_procurement_workspace %}Procurement pipeline{% else %}Recent requisitions{% endif %}</h2>
+          {% if is_procurement_workspace %}
+            <a class="count" href="{% url 'sourcing:home' %}">Open workspace</a>
+          {% elif can_view_requisitions %}
             <a class="count" href="{% url 'requisitions:list' %}">View all</a>
           {% endif %}
         </div>
@@ -68,7 +65,7 @@
   </div>
 
   <aside class="stack">
-    {% if can_view_requisitions or can_procure %}
+    {% if can_view_requisitions %}
       <section class="panel">
         <div class="panel-head"><h2>My queue</h2><span class="count">{{ queue|length }}</span></div>
         <div class="panel-body">
@@ -85,7 +82,7 @@
         </div>
       </section>
     {% endif %}
-    <section class="panel{% if can_view_requisitions or can_procure %} mt{% endif %}">
+    <section class="panel{% if can_view_requisitions %} mt{% endif %}">
       <div class="panel-head"><h2>Requisition status</h2></div>
       <div class="panel-body">
         <ul class="mini plain">

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Stock issues | Inventory{% endblock %}
+{% block crumb %}Inventory / Stock issues{% endblock %}
+{% block topbar_actions %}
+  {% if can_request_issue %}
+    <a class="btn" href="{% url 'inventory:issue_create' %}">Request stock issue</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Stock issues</h1><p>End-user issue requests, stockroom fulfilment, and condition disputes.</p></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Issue requests</h2><span class="count">{{ issues|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th><th>Requester</th><th>Status</th><th>Issued</th><th></th></tr></thead>
+      <tbody>
+        {% for issue in issues %}
+          <tr>
+            <td>{{ issue.reference }}</td>
+            <td>{{ issue.material.code }} · {{ issue.material.name }}</td>
+            <td>{{ issue.quantity|clean_number }} {{ issue.unit }}</td>
+            <td>{{ issue.requester.get_username }}</td>
+            <td><span class="badge badge-neutral">{{ issue.get_status_display }}</span></td>
+            <td>{{ issue.issued_quantity|default:0|clean_number }} {{ issue.unit }}</td>
+            <td><a class="btn btn-ghost" href="{{ issue.get_absolute_url }}">Open</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7"><div class="empty"><h3>No stock issues</h3><p>Request stock from the stockroom to see it here.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

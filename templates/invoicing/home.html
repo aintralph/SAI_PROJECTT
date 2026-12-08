@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Invoicing | SAI Platform{% endblock %}
+{% block crumb %}Invoicing{% endblock %}
+{% block topbar_actions %}
+  {% if can_intake %}
+    <a class="btn" href="{% url 'invoicing:create' %}">Log invoice</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Invoicing</h1><p>Invoice intake, finance review, three-way matching, and payment recording.</p></div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi"><span>Awaiting intake handoff</span><strong>{{ queues.intake }}</strong></div>
+  <div class="kpi"><span>Awaiting finance review</span><strong>{{ queues.review }}</strong></div>
+  <div class="kpi"><span>Approved for payment</span><strong>{{ queues.payment }}</strong></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Invoices</h2>
+    <form class="inline" method="get">
+      <select class="input" name="status">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}"{% if value == selected_status %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+    </form>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Invoice no.</th><th>Supplier</th><th>PO</th><th>Amount</th><th>Status</th><th>Logged</th><th></th></tr></thead>
+      <tbody>
+        {% for invoice in invoices %}
+          <tr>
+            <td>{{ invoice.reference }}</td>
+            <td>{{ invoice.invoice_number }}</td>
+            <td>{{ invoice.supplier.name }}</td>
+            <td>{{ invoice.purchase_order.reference }}</td>
+            <td>{{ invoice.amount|peso }}</td>
+            <td><span class="badge badge-neutral">{{ invoice.get_status_display }}</span></td>
+            <td>{{ invoice.created_at|date:"Y-m-d" }}</td>
+            <td><a class="btn btn-ghost" href="{{ invoice.get_absolute_url }}">Open</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8"><div class="empty"><h3>No invoices</h3><p>Invoice Intake can log the first supplier invoice.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

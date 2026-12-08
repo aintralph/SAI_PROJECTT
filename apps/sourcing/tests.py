@@ -3,14 +3,17 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.core.exceptions import ValidationError
 from django.test import Client, TestCase
 from django.urls import reverse
 
 from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
 from apps.inventory.forms import StockUrgencyForm
+from apps.inventory.models import ReplenishmentRequest, StockBalance, Warehouse
 from apps.purchasing.models import PurchaseOrder
 from apps.purchasing.services import approve_po, send_po
+from apps.receiving.services import record_delivery
 from apps.requisitions.forms import RequisitionForm
 from apps.requisitions.models import Requisition, RequisitionLine
 from apps.requisitions.services import (
@@ -18,7 +21,7 @@ from apps.requisitions.services import (
     create_stockroom_urgency_request,
     submit_requisition,
 )
-from apps.sourcing.models import Award, Quotation, RFQ
+from apps.sourcing.models import Quotation, RFQ
 from apps.sourcing.services import (
     award_quotation,
     create_rfq,
@@ -35,16 +38,18 @@ class SourcingFlowTests(TestCase):
         self.site = Site.objects.create(
             tenant=self.tenant, code="site", name="Test Site"
         )
-        self.requester = self.make_user(
-            "requestor", "requestor", "Requester"
-        )
+        self.requester = self.make_user("requestor", "requestor", "Requester")
         self.odm = self.make_user("odm", "procurement-odm", "ODM")
+        self.procurement = self.make_user(
+            "procurement", "procurement-specialist", "Procurement Specialist"
+        )
         self.site_lead = self.make_user(
             "sitelead", "procurement-site-lead", "Site Lead"
         )
         self.strategic_lead = self.make_user(
             "strategiclead", "procurement-strategic-lead", "Strategic Lead"
         )
+        self.stockroom = self.make_user("store", "stockroom", "Stockroom")
         self.stockroom_lead = self.make_user(
             "stockroomlead", "stockroom-lead", "Stockroom Lead"
         )
@@ -96,14 +101,13 @@ class SourcingFlowTests(TestCase):
         user.groups.add(Group.objects.get_or_create(name=role)[0])
         return user
 
-    def test_service_flow_creates_po_and_approves_in_sequence(self):
+    def _award(self, actor=None):
+        actor = actor or self.procurement
         rfq = create_rfq(
-            actor=self.site_lead,
-            requisition=self.requisition,
-            due_at=date(2026, 12, 20),
+            actor=actor, requisition=self.requisition, due_at=date(2026, 12, 20)
         )
         quotation = record_quotation(
-            actor=self.site_lead,
+            actor=actor,
             rfq=rfq,
             supplier=self.supplier,
             reference="Q-001",
@@ -115,13 +119,16 @@ class SourcingFlowTests(TestCase):
                 }
             },
         )
-        self.assertEqual(quotation.total_amount, Decimal("382.0000"))
-        award, po = award_quotation(
-            actor=self.site_lead,
+        return award_quotation(
+            actor=actor,
             rfq=rfq,
             quotation=quotation,
             rationale="Best value",
         )
+
+    def test_service_flow_creates_po_and_approves_in_sequence(self):
+        award, po = self._award()
+        self.assertEqual(award.status, award.Status.AWARDED)
         self.assertEqual(po.status, PurchaseOrder.Status.PENDING_SITE_LEAD)
         self.assertEqual(po.total, Decimal("382.0000"))
         self.requisition.refresh_from_db()
@@ -134,11 +141,11 @@ class SourcingFlowTests(TestCase):
             actor=self.strategic_lead, purchase_order=po, note="Strategic ok"
         )
         self.assertEqual(po.status, PurchaseOrder.Status.APPROVED)
-        po = send_po(actor=self.strategic_lead, purchase_order=po)
+        po = send_po(actor=self.procurement, purchase_order=po)
         self.assertEqual(po.status, PurchaseOrder.Status.SENT)
 
-    def test_rfq_and_quotation_views(self):
-        self.client.login(username="sitelead", password="test-pass")
+    def test_rfq_and_quotation_views_use_procurement_specialist(self):
+        self.client.login(username="procurement", password="test-pass")
         self.assertEqual(self.client.get(reverse("sourcing:home")).status_code, 200)
         response = self.client.get(
             reverse("sourcing:rfq_create")
@@ -189,6 +196,42 @@ class SourcingFlowTests(TestCase):
         self.assertEqual(self.client.get(reverse("sourcing:home")).status_code, 403)
         self.assertEqual(self.client.get(reverse("purchasing:list")).status_code, 403)
 
+    def test_leads_have_readonly_sourcing_and_cannot_award(self):
+        for username in ["sitelead", "strategiclead"]:
+            self.client.login(username=username, password="test-pass")
+            self.assertEqual(
+                self.client.get(reverse("sourcing:home")).status_code, 200
+            )
+            self.assertEqual(
+                self.client.get(reverse("sourcing:rfq_create")).status_code, 403
+            )
+            self.assertEqual(
+                self.client.get(reverse("purchasing:list")).status_code, 200
+            )
+        with self.assertRaises(ValidationError):
+            create_rfq(actor=self.site_lead, requisition=self.requisition)
+        with self.assertRaises(ValidationError):
+            create_rfq(actor=self.strategic_lead, requisition=self.requisition)
+
+    def test_po_approval_steps_are_separated_by_lead_role(self):
+        _, po = self._award()
+        with self.assertRaises(ValidationError):
+            approve_po(actor=self.strategic_lead, purchase_order=po)
+        with self.assertRaises(ValidationError):
+            approve_po(actor=self.procurement, purchase_order=po)
+        with self.assertRaises(ValidationError):
+            send_po(actor=self.site_lead, purchase_order=po)
+
+        po = approve_po(actor=self.site_lead, purchase_order=po)
+        with self.assertRaises(ValidationError):
+            approve_po(actor=self.site_lead, purchase_order=po)
+        po = approve_po(actor=self.strategic_lead, purchase_order=po)
+        self.assertEqual(po.status, PurchaseOrder.Status.APPROVED)
+        with self.assertRaises(ValidationError):
+            send_po(actor=self.site_lead, purchase_order=po)
+        po = send_po(actor=self.procurement, purchase_order=po)
+        self.assertEqual(po.status, PurchaseOrder.Status.SENT)
+
     def _draft_requisition(self, *, urgent=False, source=""):
         requisition = Requisition.objects.create(
             tenant=self.tenant,
@@ -218,7 +261,6 @@ class SourcingFlowTests(TestCase):
         requisition.refresh_from_db()
         self.assertEqual(requisition.status, Requisition.Status.URGENT)
         self.assertTrue(requisition.approval_bypassed)
-        self.assertEqual(requisition.status, Requisition.Status.URGENT)
         self.assertFalse(
             WorkflowTask.objects.filter(
                 entity_type="requisition",
@@ -286,8 +328,8 @@ class SourcingFlowTests(TestCase):
             list(StockUrgencyForm().fields["urgency"].choices), expected
         )
 
-    def test_stockroom_urgency_form_creates_urgent_request(self):
-        self.client.login(username="stockroomlead", password="test-pass")
+    def test_stockroom_request_requires_lead_approval(self):
+        self.client.login(username="store", password="test-pass")
         response = self.client.get(reverse("inventory:stock_request"))
         self.assertEqual(response.status_code, 200)
         response = self.client.post(
@@ -295,13 +337,207 @@ class SourcingFlowTests(TestCase):
             {
                 "material": str(self.material.pk),
                 "quantity": "3",
-                "urgency": "yes",
                 "note": "Critical spares",
             },
         )
         self.assertEqual(response.status_code, 302)
-        requisition = Requisition.objects.get(
-            is_urgent=True, urgency_source=Requisition.UrgencySource.STOCKROOM_LEAD
+        replenishment = ReplenishmentRequest.objects.get()
+        self.assertEqual(replenishment.status, ReplenishmentRequest.Status.PENDING)
+        self.assertEqual(replenishment.requested_by, self.stockroom)
+        self.assertFalse(
+            Requisition.objects.filter(
+                urgency_source=Requisition.UrgencySource.STOCKROOM_LEAD
+            ).exists()
         )
-        self.assertEqual(requisition.status, Requisition.Status.URGENT)
+        with self.assertRaises(ValidationError):
+            create_stockroom_urgency_request(
+                actor=self.stockroom,
+                material=self.material,
+                quantity=Decimal("3"),
+                note="Direct bypass",
+            )
+
+        self.client.logout()
+        self.client.login(username="stockroomlead", password="test-pass")
+        response = self.client.get(reverse("inventory:replenishment_list"))
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post(
+            reverse(
+                "inventory:replenishment_action", args=[replenishment.public_id]
+            ),
+            {"decision": "approve", "note": "Approved"},
+        )
+        self.assertEqual(response.status_code, 302)
+        replenishment.refresh_from_db()
+        self.assertEqual(
+            replenishment.status, ReplenishmentRequest.Status.CONVERTED
+        )
+        self.assertIsNotNone(replenishment.requisition_id)
+        requisition = replenishment.requisition
         self.assertEqual(requisition.requester, self.stockroom_lead)
+        self.assertEqual(requisition.status, Requisition.Status.URGENT)
+        self.assertEqual(
+            requisition.urgency_source,
+            Requisition.UrgencySource.STOCKROOM_LEAD,
+        )
+
+    def test_stockroom_cannot_approve_replenishment(self):
+        self.client.login(username="store", password="test-pass")
+        self.client.post(
+            reverse("inventory:stock_request"),
+            {
+                "material": str(self.material.pk),
+                "quantity": "2",
+                "note": "Spares",
+            },
+        )
+        replenishment = ReplenishmentRequest.objects.get()
+        response = self.client.post(
+            reverse(
+                "inventory:replenishment_action", args=[replenishment.public_id]
+            ),
+            {"decision": "approve", "note": "Self approval"},
+        )
+        self.assertEqual(response.status_code, 302)
+        replenishment.refresh_from_db()
+        self.assertEqual(replenishment.status, ReplenishmentRequest.Status.PENDING)
+        self.assertFalse(replenishment.requisition_id)
+
+    def test_procurement_cannot_request_stock_replenishment(self):
+        self.client.login(username="procurement", password="test-pass")
+        self.assertEqual(
+            self.client.get(reverse("inventory:stock_request")).status_code, 403
+        )
+        self.assertEqual(
+            self.client.get(reverse("inventory:replenishment_list")).status_code,
+            403,
+        )
+
+    def test_urgent_requisition_can_be_sourced_and_shows_create_rfq(self):
+        urgent = self._draft_requisition(
+            urgent=True, source=Requisition.UrgencySource.END_USER
+        )
+        submit_requisition(urgent, self.requester, "Urgent line stop")
+        urgent.refresh_from_db()
+
+        self.client.login(username="procurement", password="test-pass")
+        detail_resp = self.client.get(urgent.get_absolute_url())
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(
+            detail_resp,
+            f'{reverse("sourcing:rfq_create")}?requisition={urgent.public_id}',
+        )
+
+        rfq = create_rfq(actor=self.procurement, requisition=urgent)
+        urgent.refresh_from_db()
+        self.assertEqual(urgent.status, Requisition.Status.SOURCING)
+        self.assertEqual(rfq.requisition_id, urgent.id)
+
+    def test_procurement_workspace_sidebar_and_unified_sections(self):
+        warehouse = Warehouse.objects.create(
+            tenant=self.tenant, site=self.site, code="wh", name="Main WH"
+        )
+        StockBalance.objects.create(
+            tenant=self.tenant,
+            warehouse=warehouse,
+            material=self.material,
+            quantity_on_hand=Decimal("12"),
+            quantity_reserved=Decimal("2"),
+        )
+
+        self.client.login(username="procurement", password="test-pass")
+        dash = self.client.get(reverse("dashboard:home"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, ">Procurement</a>")
+        self.assertNotContains(dash, f'href="{reverse("requisitions:list")}"')
+        self.assertNotContains(dash, f'href="{reverse("purchasing:list")}"')
+        self.assertNotContains(dash, f'href="{reverse("receiving:home")}"')
+        self.assertNotContains(dash, f'href="{reverse("inventory:home")}"')
+
+        home = self.client.get(reverse("sourcing:home"))
+        self.assertEqual(home.status_code, 200)
+        self.assertContains(home, "Create RFQ")
+        self.assertContains(home, "Purchase orders")
+
+        rfq = create_rfq(actor=self.procurement, requisition=self.requisition)
+        home_after_rfq = self.client.get(reverse("sourcing:home"))
+        self.assertNotIn(
+            self.requisition, list(home_after_rfq.context["approved_requisitions"])
+        )
+        self.assertContains(home_after_rfq, "Record quotation")
+
+        rfq_page = self.client.get(rfq.get_absolute_url())
+        self.assertEqual(rfq_page.status_code, 200)
+        self.assertContains(rfq_page, "10 pc")
+
+        quotation = record_quotation(
+            actor=self.procurement,
+            rfq=rfq,
+            supplier=self.supplier,
+            reference="Q-UNIFIED",
+            line_data={self.line.id: {"unit_price": "95"}},
+        )
+        _, po = award_quotation(
+            actor=self.procurement,
+            rfq=rfq,
+            quotation=quotation,
+            rationale="Best price",
+        )
+        approve_po(actor=self.site_lead, purchase_order=po, note="Site ok")
+        approve_po(
+            actor=self.strategic_lead, purchase_order=po, note="Strat ok"
+        )
+        po = send_po(actor=self.procurement, purchase_order=po)
+        delivery = record_delivery(
+            actor=self.stockroom,
+            purchase_order=po,
+            warehouse=warehouse,
+            lines_data={po.lines.get().id: {"received": "4"}},
+        )
+
+        home_with_po = self.client.get(reverse("sourcing:home"))
+        self.assertContains(home_with_po, po.reference)
+        self.assertContains(home_with_po, "Acknowledge")
+
+        po_page = self.client.get(po.get_absolute_url())
+        self.assertEqual(po_page.status_code, 200)
+        self.assertContains(po_page, "Deliveries")
+        self.assertContains(po_page, delivery.reference)
+
+    def test_new_rfq_page_shows_pr_lines_stock_check_and_excludes_sourcing_prs(self):
+        warehouse = Warehouse.objects.create(
+            tenant=self.tenant, site=self.site, code="wh-rfq", name="RFQ WH"
+        )
+        StockBalance.objects.create(
+            tenant=self.tenant,
+            warehouse=warehouse,
+            material=self.material,
+            quantity_on_hand=Decimal("10"),
+            quantity_reserved=Decimal("2"),
+        )
+        self.line.specification = "6205-2RS sealed deep groove ball bearing"
+        self.line.save(update_fields=["specification"])
+
+        self.client.login(username="procurement", password="test-pass")
+        response = self.client.get(
+            reverse("sourcing:rfq_create")
+            + f"?requisition={self.requisition.public_id}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Requisition &amp; stock check")
+        self.assertContains(response, "6205-2RS sealed deep groove ball bearing")
+        self.assertContains(response, "8 pc")
+        self.assertContains(response, "₱100")
+        self.assertContains(response, "₱400")
+        self.assertContains(
+            response,
+            "Available stock covers the requested quantity on all standard items.",
+        )
+
+        # Once an RFQ is created, the SOURCING PR must no longer appear in the dropdown
+        create_rfq(actor=self.procurement, requisition=self.requisition)
+        form_after = response = self.client.get(reverse("sourcing:rfq_create"))
+        self.assertNotIn(
+            self.requisition,
+            list(form_after.context["form"].fields["requisition"].queryset),
+        )

@@ -7,4 +7,25 @@ app_name = "inventory"
 urlpatterns = [
     path("", views.inventory_home, name="home"),
     path("stock-request/", views.stock_request, name="stock_request"),
+    path("replenishments/", views.replenishment_list, name="replenishment_list"),
+    path(
+        "replenishments/<uuid:public_id>/action/",
+        views.replenishment_action,
+        name="replenishment_action",
+    ),
+    path("issues/", views.issue_list, name="issue_list"),
+    path("issues/new/", views.issue_create, name="issue_create"),
+    path("issues/<uuid:public_id>/", views.issue_detail, name="issue_detail"),
+    path(
+        "issues/<uuid:public_id>/action/",
+        views.issue_action,
+        name="issue_action",
+    ),
+    path("adjustments/", views.adjustment_list, name="adjustment_list"),
+    path("adjustments/new/", views.adjustment_create, name="adjustment_create"),
+    path(
+        "adjustments/<uuid:public_id>/action/",
+        views.adjustment_action,
+        name="adjustment_action",
+    ),
 ]

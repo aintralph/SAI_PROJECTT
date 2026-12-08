@@ -1,30 +1,155 @@
 {% extends "base.html" %}
 {% block title %}New RFQ | SAI Platform{% endblock %}
-{% block crumb %}Sourcing / New RFQ{% endblock %}
+{% block crumb %}Procurement / New RFQ{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>New RFQ</h1><p>Choose an approved requisition and issue an RFQ to the market.</p></div>
+  <div>
+    <h1>New RFQ</h1>
+    <p>Review requisition specifications and available stock before issuing an RFQ to suppliers.</p>
+  </div>
 </div>
-<form method="post" class="stack">
+
+<form method="post" class="stack" id="new-rfq-form">
   {% csrf_token %}
-  <section class="panel">
-    <div class="panel-head"><h2>RFQ details</h2></div>
-    <div class="panel-body">
-      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
-      <div class="form-grid">
-        {% for field in form %}
-          <div class="field{% if field.name == 'notes' %} role-field{% endif %}">
-            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {{ field }}
-            {% if field.errors %}<div class="err">{{ field.errors }}</div>{% endif %}
+  <div class="cols">
+    <div class="stack">
+      <section class="panel">
+        <div class="panel-head"><h2>RFQ details</h2></div>
+        <div class="panel-body">
+          {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+          <div class="form-grid">
+            <div class="field">
+              <label for="{{ form.requisition.id_for_label }}">{{ form.requisition.label }}</label>
+              {{ form.requisition }}
+              {% if form.requisition.errors %}<div class="err">{{ form.requisition.errors }}</div>{% endif %}
+            </div>
+            <div class="field">
+              <label for="{{ form.due_at.id_for_label }}">{{ form.due_at.label }}</label>
+              {{ form.due_at }}
+              {% if selected_requisition and selected_requisition.needed_by %}
+                <p class="hint">PR needed by {{ selected_requisition.needed_by|date:"Y-m-d" }}</p>
+              {% endif %}
+              {% if form.due_at.errors %}<div class="err">{{ form.due_at.errors }}</div>{% endif %}
+            </div>
+            <div class="field role-field">
+              <label for="{{ form.notes.id_for_label }}">{{ form.notes.label }}</label>
+              {{ form.notes }}
+              {% if form.notes.errors %}<div class="err">{{ form.notes.errors }}</div>{% endif %}
+            </div>
           </div>
-        {% endfor %}
-      </div>
+        </div>
+      </section>
+
+      {% if selected_requisition %}
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Requisition &amp; stock check</h2>
+            <span class="count">{{ selected_lines|length }} line{{ selected_lines|length|pluralize }}</span>
+          </div>
+          <div class="panel-body">
+            {% if all_standard_in_stock %}
+              <div class="alert alert-info">
+                Available stock covers the requested quantity on all standard items. Confirm sourcing is still required before issuing an RFQ.
+              </div>
+            {% endif %}
+            <dl class="kv">
+              <dt>Requester</dt><dd>{{ selected_requisition.requester.get_full_name|default:selected_requisition.requester.get_username }}</dd>
+              <dt>Status</dt>
+              <dd>
+                <span class="badge badge-neutral">{{ selected_requisition.get_status_display }}</span>
+                {% if selected_requisition.is_urgent %}
+                  <span class="badge badge-neutral">Urgent · {{ selected_requisition.get_urgency_source_display }}</span>
+                {% endif %}
+              </dd>
+              <dt>Needed by</dt><dd>{{ selected_requisition.needed_by|date:"Y-m-d"|default:"—" }}</dd>
+              <dt>Justification</dt><dd>{{ selected_requisition.justification|default:"—" }}</dd>
+            </dl>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Type</th>
+                  <th>Material / description</th>
+                  <th>Specification</th>
+                  <th>Quantity</th>
+                  <th>Stock available</th>
+                  <th>Est. unit price</th>
+                  <th>Line total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in selected_lines %}
+                  <tr>
+                    <td>{{ row.line.line_no }}</td>
+                    <td><span class="badge badge-neutral">{{ row.line.item_type_label }}</span></td>
+                    <td>{{ row.line.display_description }}</td>
+                    <td>{{ row.line.specification|default:"—" }}</td>
+                    <td>{{ row.line.quantity|clean_number }} {{ row.line.unit }}</td>
+                    <td>
+                      {% if row.stock_available is not None %}
+                        {{ row.stock_available|clean_number }} {{ row.line.unit }}
+                      {% else %}—{% endif %}
+                    </td>
+                    <td>{{ row.line.estimated_unit_price|peso }}</td>
+                    <td>{{ row.line.line_total|peso }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+              <tfoot>
+                <tr><th colspan="7">Estimated total</th><th>{{ estimated_total|peso }}</th></tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      {% else %}
+        <section class="panel">
+          <div class="panel-head"><h2>Requisition &amp; stock check</h2></div>
+          <div class="panel-body">
+            <p class="muted">Select an approved or urgent requisition above to inspect its line specifications and current stock availability before issuing an RFQ.</p>
+          </div>
+        </section>
+      {% endif %}
     </div>
-  </section>
+
+    <aside class="stack">
+      <section class="panel">
+        <div class="panel-head"><h2>Sourcing summary</h2></div>
+        <div class="panel-body">
+          <dl class="kv">
+            <dt>Requisition</dt><dd class="mono">{% if selected_requisition %}{{ selected_requisition.reference }}{% else %}—{% endif %}</dd>
+            <dt>Lines</dt><dd>{{ selected_lines|length }}</dd>
+            <dt>Estimated total</dt><dd>{{ estimated_total|peso }}</dd>
+            <dt>Needed by</dt><dd>{% if selected_requisition and selected_requisition.needed_by %}{{ selected_requisition.needed_by|date:"Y-m-d" }}{% else %}—{% endif %}</dd>
+            <dt>Active suppliers</dt><dd>{{ supplier_count }}</dd>
+          </dl>
+          <p class="hint">Verify item specifications and stock availability before sending RFQs to suppliers.</p>
+        </div>
+      </section>
+    </aside>
+  </div>
+
   <div class="form-actions">
-    <button class="btn" type="submit">Issue RFQ</button>
+    <button class="btn btn-primary" type="submit">Issue RFQ</button>
     <a class="btn btn-ghost" href="{% url 'sourcing:home' %}">Cancel</a>
   </div>
 </form>
+{% endblock %}
+{% block page_js %}
+<script>
+(() => {
+  const select = document.getElementById("{{ form.requisition.id_for_label }}");
+  if (!select) return;
+  select.addEventListener("change", () => {
+    const url = new URL(window.location.href);
+    if (select.value) {
+      url.searchParams.set("requisition", select.value);
+    } else {
+      url.searchParams.delete("requisition");
+    }
+    window.location.assign(url.toString());
+  });
+})();
+</script>
 {% endblock %}

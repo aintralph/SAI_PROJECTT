@@ -1,5 +1,9 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
+from django.urls import reverse
+from django.utils import timezone
 
 from common.models import BaseModel
 
@@ -110,3 +114,229 @@ class StockMovement(BaseModel):
 
     def __str__(self):
         return f"{self.get_movement_type_display()} {self.quantity} {self.material}"
+
+
+class IssueRequest(BaseModel):
+    """End-user request to be issued stock already held by the stockroom."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending stockroom issue"
+        ISSUED = "issued", "Issued - awaiting acknowledgement"
+        ACKNOWLEDGED = "acknowledged", "Acknowledged by requester"
+        DISPUTED = "disputed", "Condition disputed"
+        RESOLVED = "resolved", "Dispute resolved"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+
+    tenant = models.ForeignKey(
+        "identity.Tenant",
+        on_delete=models.CASCADE,
+        related_name="issue_requests",
+    )
+    reference = models.CharField(max_length=30, unique=True, blank=True)
+    requester = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="issue_requests",
+    )
+    requisition = models.ForeignKey(
+        "requisitions.Requisition",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issue_requests",
+    )
+    material = models.ForeignKey(
+        "catalog.Material",
+        on_delete=models.PROTECT,
+        related_name="issue_requests",
+    )
+    quantity = models.DecimalField(max_digits=18, decimal_places=4)
+    unit = models.CharField(max_length=24, default="pc")
+    warehouse = models.ForeignKey(
+        Warehouse,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="issue_requests",
+    )
+    note = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    issued_quantity = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0
+    )
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issued_requests",
+    )
+    issued_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    dispute_note = models.TextField(blank=True)
+    resolution_note = models.TextField(blank=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resolved_issue_requests",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "status", "created_at"]),
+            models.Index(fields=["tenant", "requester", "status"]),
+        ]
+
+    def __str__(self):
+        return self.reference or f"Issue request {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self.reference:
+            self.reference = (
+                f"ISS-{timezone.now().year}-{uuid.uuid4().hex[:6].upper()}"
+            )
+        super().save(*args, **kwargs)
+
+    def get_absolute_url(self):
+        return reverse("inventory:issue_detail", args=[self.public_id])
+
+
+class ReplenishmentRequest(BaseModel):
+    """Stockroom replenishment request awaiting Stockroom Lead approval."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending Stockroom Lead"
+        APPROVED = "approved", "Approved"
+        HELD = "held", "Held"
+        REJECTED = "rejected", "Rejected"
+        CONVERTED = "converted", "Converted to requisition"
+
+    tenant = models.ForeignKey(
+        "identity.Tenant",
+        on_delete=models.CASCADE,
+        related_name="replenishment_requests",
+    )
+    reference = models.CharField(max_length=30, unique=True, blank=True)
+    material = models.ForeignKey(
+        "catalog.Material",
+        on_delete=models.PROTECT,
+        related_name="replenishment_requests",
+    )
+    quantity = models.DecimalField(max_digits=18, decimal_places=4)
+    note = models.TextField(blank=True)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="replenishment_requests",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="decided_replenishments",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True)
+    requisition = models.ForeignKey(
+        "requisitions.Requisition",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="replenishment_requests",
+    )
+
+    class Meta(BaseModel.Meta):
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "status", "created_at"]),
+        ]
+
+    def __str__(self):
+        return self.reference or f"Replenishment {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self.reference:
+            self.reference = (
+                f"RPL-{timezone.now().year}-{uuid.uuid4().hex[:6].upper()}"
+            )
+        super().save(*args, **kwargs)
+
+
+class StockAdjustment(BaseModel):
+    """A stock correction requested by SIC and approved by the Stockroom Lead."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending Stockroom Lead"
+        APPROVED = "approved", "Approved and posted"
+        REJECTED = "rejected", "Rejected"
+
+    tenant = models.ForeignKey(
+        "identity.Tenant",
+        on_delete=models.CASCADE,
+        related_name="stock_adjustments",
+    )
+    reference = models.CharField(max_length=30, unique=True, blank=True)
+    warehouse = models.ForeignKey(
+        Warehouse, on_delete=models.PROTECT, related_name="adjustments"
+    )
+    material = models.ForeignKey(
+        "catalog.Material",
+        on_delete=models.PROTECT,
+        related_name="stock_adjustments",
+    )
+    quantity_delta = models.DecimalField(max_digits=18, decimal_places=4)
+    reason = models.TextField()
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="stock_adjustments_requested",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_adjustments_decided",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["tenant", "status", "created_at"]),
+        ]
+
+    def __str__(self):
+        return self.reference or f"Adjustment {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self.reference:
+            self.reference = (
+                f"ADJ-{timezone.now().year}-{uuid.uuid4().hex[:6].upper()}"
+            )
+        super().save(*args, **kwargs)

@@ -9,35 +9,26 @@ from django.utils import timezone
 from apps.audit.services import record_event
 from apps.inventory.models import StockMovement
 from apps.inventory.services import post_movement
-from common.permissions import has_any_role
+from common.access import (
+    can_acknowledge_delivery,
+    can_inspect_delivery,
+    can_record_delivery,
+)
 
 from .models import Delivery, DeliveryLine, Inspection, NonConformance
 
-RECEIVING_ROLES = {
-    "stockroom",
-    "procurement-specialist",
-    "procurement-site-lead",
-    "procurement-strategic-lead",
-    "system-administrator",
-}
-INSPECTION_ROLES = RECEIVING_ROLES | {"stockroom-lead"}
+# Retained for imports/tests; authorization itself lives in common.access.
+RECEIVING_ROLES = {"stockroom"}
+INSPECTION_ROLES = {"stockroom-lead"}
 
 
 def require_receiving(actor):
-    if not (
-        has_any_role(actor, RECEIVING_ROLES)
-        or getattr(actor, "is_staff", False)
-        or getattr(actor, "is_superuser", False)
-    ):
-        raise ValidationError("Receiving access is required.")
+    if not can_record_delivery(actor):
+        raise ValidationError("Stockroom delivery-recording access is required.")
 
 
 def require_inspection(actor):
-    if not (
-        has_any_role(actor, INSPECTION_ROLES)
-        or getattr(actor, "is_staff", False)
-        or getattr(actor, "is_superuser", False)
-    ):
+    if not can_inspect_delivery(actor):
         raise ValidationError("Stockroom Lead inspection access is required.")
 
 
@@ -229,9 +220,72 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
 
 
 @transaction.atomic
-def receive_delivery(*, actor, purchase_order, warehouse, lines_data, notes=""):
-    """Convenience wrapper: record and fully inspect in one step."""
+def acknowledge_delivery_end_user(*, actor, delivery, decision, note=""):
+    """Requester accepts the inspected delivery or raises a condition dispute."""
 
+    if not can_acknowledge_delivery(actor, delivery):
+        raise ValidationError("Only the requisition owner can acknowledge this delivery.")
+    delivery = Delivery.objects.select_for_update().get(pk=delivery.pk)
+    if delivery.status == Delivery.Status.PENDING_INSPECTION:
+        raise ValidationError("This delivery is still awaiting Stockroom Lead inspection.")
+    if decision not in {
+        Delivery.EndUserStatus.ACCEPTED,
+        Delivery.EndUserStatus.DISPUTED,
+    }:
+        raise ValidationError("Choose whether to accept or dispute the delivery.")
+    if decision == Delivery.EndUserStatus.DISPUTED and not note.strip():
+        raise ValidationError("A reason is required when disputing a delivery.")
+    if delivery.end_user_status == decision:
+        raise ValidationError("This delivery has already been recorded with that decision.")
+
+    delivery.end_user_status = decision
+    delivery.end_user_checked_by = actor
+    delivery.end_user_checked_at = timezone.now()
+    delivery.end_user_notes = note.strip()
+    delivery.save(
+        update_fields=[
+            "end_user_status",
+            "end_user_checked_by",
+            "end_user_checked_at",
+            "end_user_notes",
+            "updated_at",
+        ]
+    )
+    if decision == Delivery.EndUserStatus.DISPUTED:
+        reason = f"End-user dispute: {note.strip()}"
+        for line in delivery.lines.all():
+            NonConformance.objects.create(
+                tenant=delivery.tenant,
+                delivery_line=line,
+                reason=reason,
+                created_by=actor,
+            )
+    record_event(
+        actor=actor,
+        tenant=delivery.tenant,
+        action=f"delivery.end_user_{decision}",
+        entity_type="delivery",
+        entity_id=delivery.reference,
+        summary=f"End user recorded {decision} for {delivery.reference}",
+        after={"decision": decision, "note": note},
+    )
+    return delivery
+
+
+@transaction.atomic
+def receive_delivery(*, actor, purchase_order, warehouse, lines_data, notes=""):
+    """Legacy convenience wrapper.
+
+    This now intentionally requires two capabilities because recording and
+    inspection are separated by role. Production code uses ``record_delivery``
+    followed by Stockroom Lead ``inspect_delivery``.
+    """
+
+    if not can_record_delivery(actor) or not can_inspect_delivery(actor):
+        raise ValidationError(
+            "Recording and inspection require separate Stockroom and "
+            "Stockroom Lead users."
+        )
     delivery = record_delivery(
         actor=actor,
         purchase_order=purchase_order,

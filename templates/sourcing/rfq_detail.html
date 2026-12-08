@@ -1,11 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ rfq.reference }} | Sourcing{% endblock %}
-{% block crumb %}Sourcing / {{ rfq.reference }}{% endblock %}
-{% block topbar_actions %}
-  {% if rfq.is_open %}
-    <a class="btn" href="{% url 'sourcing:quotation_create' rfq.public_id %}">Record quotation</a>
-  {% endif %}
-{% endblock %}
+{% block crumb %}{% if can_manage_sourcing %}Procurement{% else %}Sourcing{% endif %} / {{ rfq.reference }}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -18,18 +13,23 @@
 <div class="cols">
   <div class="stack">
     <section class="panel">
-      <div class="panel-head"><h2>Requisition lines</h2><span class="count">{{ requisition_lines|length }}</span></div>
+      <div class="panel-head"><h2>Requisition lines</h2><span class="count">{{ requisition_line_rows|length }}</span></div>
       <div class="table-scroll">
         <table>
-          <thead><tr><th>#</th><th>Type</th><th>Item</th><th>Specification</th><th>Quantity</th></tr></thead>
+          <thead><tr><th>#</th><th>Type</th><th>Item</th><th>Specification</th><th>Quantity</th><th>Stock available</th></tr></thead>
           <tbody>
-            {% for line in requisition_lines %}
+            {% for row in requisition_line_rows %}
               <tr>
-                <td>{{ line.line_no }}</td>
-                <td>{{ line.item_type_label }}</td>
-                <td>{{ line.display_description }}</td>
-                <td>{{ line.specification|default:"—" }}</td>
-                <td>{{ line.quantity }} {{ line.unit }}</td>
+                <td>{{ row.line.line_no }}</td>
+                <td>{{ row.line.item_type_label }}</td>
+                <td>{{ row.line.display_description }}</td>
+                <td>{{ row.line.specification|default:"—" }}</td>
+                <td>{{ row.line.quantity|clean_number }} {{ row.line.unit }}</td>
+                <td>
+                  {% if row.stock_available is not None %}
+                    {{ row.stock_available|clean_number }} {{ row.line.unit }}
+                  {% else %}—{% endif %}
+                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -38,7 +38,15 @@
     </section>
 
     <section class="panel mt">
-      <div class="panel-head"><h2>Quotations</h2><span class="count">{{ rfq.quotations.count }}</span></div>
+      <div class="panel-head">
+        <h2>Quotations</h2>
+        <div class="inline">
+          <span class="count">{{ rfq.quotations.count }}</span>
+          {% if rfq.is_open and can_manage_sourcing %}
+            <a class="btn btn-sm" href="{% url 'sourcing:quotation_create' rfq.public_id %}">Record quotation</a>
+          {% endif %}
+        </div>
+      </div>
       <div class="table-scroll">
         <table>
           <thead><tr><th>Supplier</th><th>Reference</th><th>Total</th><th>Lead time</th><th>Warranty</th><th>Compliant</th><th>Status</th><th>Award</th></tr></thead>
@@ -47,7 +55,7 @@
               <tr>
                 <td>{{ row.quotation.supplier.name }}</td>
                 <td>{{ row.quotation.reference }}</td>
-                <td>{{ row.quotation.currency }} {{ row.quotation.total_amount }}</td>
+                <td>{{ row.quotation.total_amount|peso }}</td>
                 <td>{{ row.lead_time }} day{{ row.lead_time|pluralize }}</td>
                 <td>{{ row.warranty }}</td>
                 <td>{% if row.compliant %}Yes{% else %}<span class="badge badge-neutral">No</span>{% endif %}</td>
@@ -91,7 +99,7 @@
       <section class="panel mt">
         <div class="panel-head"><h2>Award</h2></div>
         <div class="panel-body">
-          <p><b>{{ award.quotation.supplier.name }}</b> · {{ award.quotation.currency }} {{ award.quotation.total_amount }}</p>
+          <p><b>{{ award.quotation.supplier.name }}</b> · {{ award.quotation.total_amount|peso }}</p>
           <p class="hint">{{ award.rationale|default:"No rationale recorded." }}</p>
           {% if award.purchase_order %}
             <a class="btn" href="{{ award.purchase_order.get_absolute_url }}">Open {{ award.purchase_order.reference }}</a>

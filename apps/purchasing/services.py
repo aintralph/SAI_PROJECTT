@@ -6,7 +6,11 @@ from django.utils import timezone
 
 from apps.audit.services import record_event
 from apps.workflow.services import complete_entity_tasks, create_task
-from common.permissions import has_any_role
+from common.access import (
+    can_approve_po as access_can_approve_po,
+    can_manage_po,
+    can_manage_sourcing,
+)
 
 from .models import POApproval, PurchaseOrder, PurchaseOrderLine
 
@@ -14,16 +18,21 @@ SITE_LEAD = "procurement-site-lead"
 STRATEGIC_LEAD = "procurement-strategic-lead"
 
 
-def _can_approve(actor, role_name):
-    return (
-        has_any_role(actor, {role_name, "system-administrator"})
-        or getattr(actor, "is_staff", False)
-        or getattr(actor, "is_superuser", False)
-    )
+def _require_step_role(actor, po, role_name):
+    if not access_can_approve_po(actor, po):
+        label = "Procurement Site Lead" if role_name == SITE_LEAD else "Procurement Strategic Lead"
+        raise ValidationError(f"{label} approval is required.")
+
+
+def _require_po_management(actor):
+    if not can_manage_po(actor):
+        raise ValidationError("Procurement Specialist purchasing access is required.")
 
 
 @transaction.atomic
 def create_po_from_award(*, actor, award):
+    if not can_manage_sourcing(actor):
+        raise ValidationError("Procurement Specialist sourcing access is required.")
     if award.status != award.Status.AWARDED:
         raise ValidationError("Only an awarded RFQ can create a purchase order.")
     requisition = award.rfq.requisition
@@ -118,8 +127,7 @@ def create_po_from_award(*, actor, award):
 def approve_po(*, actor, purchase_order, note=""):
     po = PurchaseOrder.objects.select_for_update().get(pk=purchase_order.pk)
     if po.status == PurchaseOrder.Status.PENDING_SITE_LEAD:
-        if not _can_approve(actor, SITE_LEAD):
-            raise ValidationError("Procurement Site Lead approval is required.")
+        _require_step_role(actor, po, SITE_LEAD)
         step = po.approvals.get(step=1)
         step.status = POApproval.Status.APPROVED
         step.approver = actor
@@ -160,10 +168,7 @@ def approve_po(*, actor, purchase_order, note=""):
         )
         return po
     if po.status == PurchaseOrder.Status.PENDING_STRATEGIC_LEAD:
-        if not _can_approve(actor, STRATEGIC_LEAD):
-            raise ValidationError(
-                "Procurement Strategic Lead approval is required."
-            )
+        _require_step_role(actor, po, STRATEGIC_LEAD)
         step = po.approvals.get(step=2)
         step.status = POApproval.Status.APPROVED
         step.approver = actor
@@ -200,14 +205,10 @@ def reject_po(*, actor, purchase_order, note):
         raise ValidationError("A rejection reason is required.")
     po = PurchaseOrder.objects.select_for_update().get(pk=purchase_order.pk)
     if po.status == PurchaseOrder.Status.PENDING_SITE_LEAD:
-        if not _can_approve(actor, SITE_LEAD):
-            raise ValidationError("Procurement Site Lead approval is required.")
+        _require_step_role(actor, po, SITE_LEAD)
         step = po.approvals.get(step=1)
     elif po.status == PurchaseOrder.Status.PENDING_STRATEGIC_LEAD:
-        if not _can_approve(actor, STRATEGIC_LEAD):
-            raise ValidationError(
-                "Procurement Strategic Lead approval is required."
-            )
+        _require_step_role(actor, po, STRATEGIC_LEAD)
         step = po.approvals.get(step=2)
     else:
         raise ValidationError("This purchase order is not awaiting approval.")
@@ -238,6 +239,7 @@ def reject_po(*, actor, purchase_order, note):
 
 @transaction.atomic
 def acknowledge_po(*, actor, purchase_order, note=""):
+    _require_po_management(actor)
     po = PurchaseOrder.objects.select_for_update().get(pk=purchase_order.pk)
     if po.status != PurchaseOrder.Status.SENT:
         raise ValidationError("Only a sent purchase order can be acknowledged.")
@@ -260,6 +262,7 @@ def acknowledge_po(*, actor, purchase_order, note=""):
 
 @transaction.atomic
 def send_po(*, actor, purchase_order):
+    _require_po_management(actor)
     po = PurchaseOrder.objects.select_for_update().get(pk=purchase_order.pk)
     if po.status != PurchaseOrder.Status.APPROVED:
         raise ValidationError("Only an approved purchase order can be sent.")

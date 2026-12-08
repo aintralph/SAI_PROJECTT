@@ -13,26 +13,53 @@
          href="{% url 'dashboard:home' %}">Dashboard</a>
       <a class="nav-item{% if request.resolver_match.namespace == 'workflow' %} on{% endif %}"
          href="{% url 'workflow:tasks' %}">My tasks</a>
-      {% if can_view_requisitions %}
-        <a class="nav-item{% if request.resolver_match.namespace == 'requisitions' %} on{% endif %}"
-           href="{% url 'requisitions:list' %}">Requisitions</a>
-      {% endif %}
-      {% if can_procure %}
-        <a class="nav-item{% if request.resolver_match.namespace == 'sourcing' %} on{% endif %}"
-           href="{% url 'sourcing:home' %}">Sourcing</a>
-        <a class="nav-item{% if request.resolver_match.namespace == 'purchasing' %} on{% endif %}"
-           href="{% url 'purchasing:list' %}">Purchasing</a>
-      {% endif %}
-      {% if can_receive %}
-        <a class="nav-item{% if request.resolver_match.namespace == 'receiving' %} on{% endif %}"
-           href="{% url 'receiving:home' %}">Receiving</a>
-        <a class="nav-item{% if request.resolver_match.namespace == 'inventory' %} on{% endif %}"
-           href="{% url 'inventory:home' %}">Inventory</a>
-      {% endif %}
-      {% if request.user.is_staff or request.user.is_superuser %}
-        <a class="nav-item{% if request.resolver_match.namespace == 'audit' %} on{% endif %}"
-           href="{% url 'audit:list' %}">Audit trail</a>
-        <a class="nav-item" href="/admin/">Administration</a>
+      {% if is_procurement_workspace %}
+        <a class="nav-item{% if request.resolver_match.namespace == 'sourcing' or request.resolver_match.namespace == 'purchasing' %} on{% endif %}"
+           href="{% url 'sourcing:home' %}">Procurement</a>
+      {% else %}
+        {% if can_view_requisitions %}
+          <a class="nav-item{% if request.resolver_match.namespace == 'requisitions' %} on{% endif %}"
+             href="{% url 'requisitions:list' %}">Requisitions</a>
+        {% endif %}
+        {% if can_view_sourcing %}
+          <a class="nav-item{% if request.resolver_match.namespace == 'sourcing' %} on{% endif %}"
+             href="{% url 'sourcing:home' %}">Sourcing</a>
+        {% endif %}
+        {% if can_view_purchasing %}
+          <a class="nav-item{% if request.resolver_match.namespace == 'purchasing' %} on{% endif %}"
+             href="{% url 'purchasing:list' %}">Purchasing</a>
+        {% endif %}
+        {% if can_view_receiving %}
+          <a class="nav-item{% if request.resolver_match.namespace == 'receiving' and request.resolver_match.url_name != 'my_deliveries' %} on{% endif %}"
+             href="{% url 'receiving:home' %}">Receiving</a>
+        {% endif %}
+        {% if can_view_own_deliveries %}
+          <a class="nav-item{% if request.resolver_match.url_name == 'my_deliveries' %} on{% endif %}"
+             href="{% url 'receiving:my_deliveries' %}">My deliveries</a>
+        {% endif %}
+        {% if can_view_inventory %}
+          <a class="nav-item{% if request.resolver_match.namespace == 'inventory' and request.resolver_match.url_name == 'home' %} on{% endif %}"
+             href="{% url 'inventory:home' %}">Inventory</a>
+        {% endif %}
+        {% if can_request_issue or can_record_issue or can_resolve_issue %}
+          <a class="nav-item{% if request.resolver_match.url_name == 'issue_list' or request.resolver_match.url_name == 'issue_detail' %} on{% endif %}"
+             href="{% url 'inventory:issue_list' %}">Stock issues</a>
+        {% endif %}
+        {% if can_approve_replenishment or can_approve_adjustment %}
+          <a class="nav-item{% if request.resolver_match.url_name == 'replenishment_list' or request.resolver_match.url_name == 'adjustment_list' %} on{% endif %}"
+             href="{% url 'inventory:replenishment_list' %}">Stockroom approvals</a>
+        {% endif %}
+        {% if can_view_invoicing %}
+          <a class="nav-item{% if request.resolver_match.namespace == 'invoicing' %} on{% endif %}"
+             href="{% url 'invoicing:home' %}">Invoicing</a>
+        {% endif %}
+        {% if can_view_audit %}
+          <a class="nav-item{% if request.resolver_match.namespace == 'audit' %} on{% endif %}"
+             href="{% url 'audit:list' %}">Audit trail</a>
+        {% endif %}
+        {% if is_audit_staff %}
+          <a class="nav-item" href="/admin/">Administration</a>
+        {% endif %}
       {% endif %}
     </nav>
 

@@ -10,27 +10,16 @@ from django.utils import timezone
 
 from apps.audit.services import record_event
 from apps.workflow.services import create_task
-from common.permissions import has_any_role
+from common.access import can_manage_sourcing
 
 from .models import Award, Quotation, QuotationLine, RFQ
 
 logger = logging.getLogger(__name__)
 
-PROCUREMENT_ROLES = {
-    "procurement-specialist",
-    "procurement-site-lead",
-    "procurement-strategic-lead",
-    "system-administrator",
-}
-
 
 def require_procurement(actor):
-    if not (
-        has_any_role(actor, PROCUREMENT_ROLES)
-        or getattr(actor, "is_staff", False)
-        or getattr(actor, "is_superuser", False)
-    ):
-        raise ValidationError("Procurement access is required.")
+    if not can_manage_sourcing(actor):
+        raise ValidationError("Procurement Specialist sourcing access is required.")
 
 
 @transaction.atomic
@@ -38,9 +27,10 @@ def create_rfq(*, actor, requisition, due_at=None, notes=""):
     require_procurement(actor)
     if requisition.status not in {
         requisition.Status.APPROVED,
+        requisition.Status.URGENT,
         requisition.Status.SOURCING,
     }:
-        raise ValidationError("Only an approved requisition can be sourced.")
+        raise ValidationError("Only an approved or urgent requisition can be sourced.")
     if RFQ.objects.filter(
         requisition=requisition,
         status__in=[

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Stock adjustments | Inventory{% endblock %}
+{% block crumb %}Inventory / Adjustments{% endblock %}
+{% block topbar_actions %}
+  {% if can_request_adjustment %}
+    <a class="btn" href="{% url 'inventory:adjustment_create' %}">New adjustment</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Stock adjustments</h1><p>Stockroom corrections requested by SIC and approved by the Stockroom Lead.</p></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Adjustments</h2><span class="count">{{ adjustments|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Warehouse</th><th>Material</th><th>Delta</th><th>Reason</th><th>Requested by</th><th>Status</th><th>Decision</th></tr></thead>
+      <tbody>
+        {% for adjustment in adjustments %}
+          <tr>
+            <td>{{ adjustment.reference }}</td>
+            <td>{{ adjustment.warehouse.name }}</td>
+            <td>{{ adjustment.material.code }} · {{ adjustment.material.name }}</td>
+            <td>{{ adjustment.quantity_delta|clean_number }}</td>
+            <td>{{ adjustment.reason }}</td>
+            <td>{{ adjustment.requested_by.get_username }}</td>
+            <td><span class="badge badge-neutral">{{ adjustment.get_status_display }}</span></td>
+            <td>
+              {% if adjustment.status == "pending" and can_approve %}
+                <form method="post" action="{% url 'inventory:adjustment_action' adjustment.public_id %}" class="inline-form">
+                  {% csrf_token %}
+                  <input class="input" type="text" name="note" placeholder="Reason / note">
+                  <button class="btn" type="submit" name="decision" value="approve">Approve</button>
+                  <button class="btn btn-ghost" type="submit" name="decision" value="reject">Reject</button>
+                </form>
+              {% else %}
+                {{ adjustment.decision_note|default:"—" }}
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8"><div class="empty"><h3>No adjustments</h3><p>Stock corrections will appear here for approval.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

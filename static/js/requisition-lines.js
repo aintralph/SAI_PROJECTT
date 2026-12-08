@@ -8,7 +8,6 @@
   if (!list || !template || !totalForms) return;
 
   const prefix = totalForms.name.replace(/-TOTAL_FORMS$/, "");
-  const currency = form.dataset.currency || "";
   const summaryLines = form.querySelector("[data-summary-lines]");
   const summaryStandard = form.querySelector("[data-summary-standard]");
   const summaryNonStandard = form.querySelector("[data-summary-nonstandard]");
@@ -158,7 +157,7 @@
     if (summaryStandard) summaryStandard.textContent = String(standard);
     if (summaryNonStandard) summaryNonStandard.textContent = String(nonStandard);
     if (summaryTotal) {
-      summaryTotal.textContent = `${currency ? `${currency} ` : ""}${format(total)}`;
+      summaryTotal.textContent = `₱${format(total)}`;
     }
     if (lineCountLabel) {
       lineCountLabel.textContent = `${rows.length} line${rows.length === 1 ? "" : "s"}`;

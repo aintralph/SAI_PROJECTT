@@ -1,23 +1,23 @@
 {% extends "base.html" %}
-{% block title %}Sourcing | SAI Platform{% endblock %}
-{% block crumb %}Sourcing{% endblock %}
-{% block topbar_actions %}
-  <a class="btn" href="{% url 'sourcing:rfq_create' %}">New RFQ</a>
-{% endblock %}
+{% block title %}{% if can_manage_sourcing %}Procurement{% else %}Sourcing{% endif %} | SAI Platform{% endblock %}
+{% block crumb %}{% if can_manage_sourcing %}Procurement{% else %}Sourcing{% endif %}{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Sourcing</h1><p>Issue RFQs, record supplier quotations, compare offers, and award the order.</p></div>
+  <div>
+    <h1>{% if can_manage_sourcing %}Procurement{% else %}Sourcing{% endif %}</h1>
+    <p>Source approved and urgent requisitions, compare supplier quotations, and manage purchase orders.</p>
+  </div>
 </div>
 
-<section class="panel">
-  <div class="panel-head"><h2>Approved requisitions</h2><span class="count">{{ approved_requisitions|length }}</span></div>
+<section class="panel" id="ready-to-source">
+  <div class="panel-head"><h2>Ready to source</h2><span class="count">{{ approved_requisitions|length }}</span></div>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>Reference</th><th>Requester</th><th>Status</th><th>Urgency</th><th>Needed by</th><th></th></tr></thead>
+      <thead><tr><th>Reference</th><th>Requester</th><th>Status</th><th>Urgency</th><th>Needed by</th><th>Action</th></tr></thead>
       <tbody>
         {% for requisition in approved_requisitions %}
           <tr>
-            <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
+            <td><span class="mono">{{ requisition.reference }}</span></td>
             <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
             <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
             <td>
@@ -29,37 +29,76 @@
             </td>
             <td>{{ requisition.needed_by|date:"Y-m-d"|default:"—" }}</td>
             <td>
-              <a class="btn btn-ghost" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
+              {% if can_manage_sourcing %}
+                <a class="btn btn-sm" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
+              {% else %}
+                <a class="btn btn-sm" href="{{ requisition.get_absolute_url }}">View</a>
+              {% endif %}
             </td>
           </tr>
         {% empty %}
-          <tr><td colspan="6"><div class="empty"><h3>No approved requisitions</h3><p>Approved requests will appear here for sourcing.</p></div></td></tr>
+          <tr><td colspan="6"><div class="empty"><h3>No requisitions awaiting sourcing</h3><p>Approved and urgent requests will appear here.</p></div></td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 
-<section class="panel mt">
-  <div class="panel-head"><h2>RFQs</h2><span class="count">{{ rfqs|length }}</span></div>
+<section class="panel mt" id="rfqs">
+  <div class="panel-head">
+    <h2>RFQs</h2>
+    <div class="inline">
+      <span class="count">{{ rfqs|length }}</span>
+      {% if can_manage_sourcing %}
+        <a class="btn btn-sm" href="{% url 'sourcing:rfq_create' %}">New RFQ</a>
+      {% endif %}
+    </div>
+  </div>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>RFQ</th><th>Requisition</th><th>Status</th><th>Buyer</th><th>Due</th><th>Quotations</th></tr></thead>
+      <thead><tr><th>RFQ</th><th>Requisition</th><th>Status</th><th>Buyer</th><th>Due</th><th>Quotations</th><th>Action</th></tr></thead>
       <tbody>
         {% for rfq in rfqs %}
           <tr>
-            <td><a href="{{ rfq.get_absolute_url }}">{{ rfq.reference }}</a></td>
+            <td><span class="mono">{{ rfq.reference }}</span></td>
             <td>{{ rfq.requisition.reference }}</td>
             <td><span class="badge badge-neutral">{{ rfq.get_status_display }}</span></td>
             <td>{{ rfq.buyer.get_username|default:"—" }}</td>
             <td>{{ rfq.due_at|date:"Y-m-d"|default:"—" }}</td>
             <td>{{ rfq.quotations.count }}</td>
+            <td><a class="btn btn-sm" href="{{ rfq.action_url }}">{{ rfq.action_label }}</a></td>
           </tr>
         {% empty %}
-          <tr><td colspan="6"><div class="empty"><h3>No RFQs yet</h3><p>Create an RFQ from an approved requisition.</p></div></td></tr>
+          <tr><td colspan="7"><div class="empty"><h3>No RFQs yet</h3><p>Create an RFQ from a requisition above.</p></div></td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
+
+{% if can_manage_sourcing %}
+<section class="panel mt" id="purchase-orders">
+  <div class="panel-head"><h2>Purchase orders</h2><span class="count">{{ purchase_orders|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>PO</th><th>Supplier</th><th>Requisition</th><th>Status</th><th>Total</th><th>Created</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for po in purchase_orders %}
+          <tr>
+            <td><span class="mono">{{ po.reference }}</span></td>
+            <td>{{ po.supplier.name }}</td>
+            <td>{{ po.requisition.reference }}</td>
+            <td><span class="badge badge-neutral">{{ po.get_status_display }}</span></td>
+            <td>{{ po.total|peso }}</td>
+            <td>{{ po.created_at|date:"Y-m-d H:i" }}</td>
+            <td><a class="btn btn-sm" href="{{ po.get_absolute_url }}">{{ po.action_label }}</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7"><div class="empty"><h3>No purchase orders yet</h3><p>Award a quotation on an RFQ to generate a PO.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 {% endblock %}

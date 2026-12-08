@@ -14,6 +14,7 @@ def create_task(
     priority=WorkflowTask.Priority.NORMAL,
     due_at=None,
     payload=None,
+    owner=None,
 ):
     return WorkflowTask.objects.create(
         tenant=tenant,
@@ -22,6 +23,7 @@ def create_task(
         task_type=task_type,
         title=title,
         role_name=role_name,
+        owner=owner,
         priority=priority,
         due_at=due_at,
         payload=payload or {},

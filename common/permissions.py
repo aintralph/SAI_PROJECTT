@@ -7,7 +7,6 @@ from django.core.exceptions import PermissionDenied
 
 ROLE_ADMIN = "system-administrator"
 ROLE_REQUESTOR = "requestor"
-ROLE_PR_CREATOR = "pr-creator"
 ROLE_ODM = "procurement-odm"
 ROLE_SITE_LEAD = "procurement-site-lead"
 ROLE_STRATEGIC_LEAD = "procurement-strategic-lead"
@@ -19,10 +18,15 @@ ROLE_FINANCE = "finance"
 
 
 def has_any_role(user, roles):
+    """Return True only when the user's Django groups include a requested role.
+
+    Deliberately no ``is_staff`` / ``is_superuser`` bypass: Django admin access
+    must not become an operational workflow approval. Use
+    :mod:`common.access` capability helpers for workflow authorization.
+    """
+
     if not getattr(user, "is_authenticated", False):
         return False
-    if getattr(user, "is_superuser", False):
-        return True
     return user.groups.filter(name__in=list(roles)).exists()
 
 

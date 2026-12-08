@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}New stock adjustment | Inventory{% endblock %}
+{% block crumb %}Inventory / Adjustments / New{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>New stock adjustment</h1><p>Submit a correction to the Stockroom Lead. Stock is only posted after approval.</p></div>
+</div>
+<form method="post" class="stack">
+  {% csrf_token %}
+  <section class="panel">
+    <div class="panel-head"><h2>Adjustment details</h2></div>
+    <div class="panel-body">
+      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="form-grid">
+        {% for field in form %}
+          <div class="field{% if field.name == 'reason' %} role-field{% endif %}">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.errors %}<div class="err">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+  <div class="form-actions">
+    <button class="btn" type="submit">Submit for approval</button>
+    <a class="btn btn-ghost" href="{% url 'inventory:adjustment_list' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
