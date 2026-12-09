@@ -16,7 +16,7 @@ def eligible_rfq_requisitions(tenant):
 class RFQForm(forms.ModelForm):
     class Meta:
         model = RFQ
-        fields = ["requisition", "due_at", "notes"]
+        fields = ["requisition", "due_at", "notes", "comparison_criteria"]
         widgets = {
             "due_at": forms.DateInput(attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3, "data-ai-writing-custom": ""}),
@@ -35,6 +35,8 @@ class RFQForm(forms.ModelForm):
         self.fields["due_at"].label = "Quotation due date (optional)"
         self.fields["due_at"].help_text = "Deadline for suppliers to submit quotes."
         self.fields["notes"].label = "Notes / supplier instructions"
+        self.fields["comparison_criteria"].label = "Approved comparison criteria"
+        self.fields["comparison_criteria"].help_text = "Enter the client-approved criteria or policy reference used to compare the actual offers."
         self.fields["notes"].widget.attrs.setdefault(
             "placeholder",
             "Include delivery terms, sample requirements, or food-safety/technical documents.",
@@ -64,6 +66,7 @@ class QuotationForm(forms.Form):
     currency = forms.CharField(
         max_length=3, initial="PHP", widget=forms.TextInput(attrs={"spellcheck": "false"})
     )
+    evidence_reference = forms.CharField(max_length=255, required=False, label="Quote evidence reference")
     valid_until = forms.DateField(
         required=False, widget=forms.DateInput(attrs={"type": "date"})
     )

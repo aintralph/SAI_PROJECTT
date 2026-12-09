@@ -122,6 +122,13 @@ SAI_STRATEGIC_PO_LIMITS = {}
 SAI_PAYMENT_OFFICERS = {}
 SAI_STOCKROOM_APPROVAL_TENANTS = ()
 SAI_DELIVERY_ACK_TENANTS = ()
+SAI_SUPPLIER_DEMO_TENANTS = tuple(
+    code.strip() for code in os.environ.get("SAI_SUPPLIER_DEMO_TENANTS", "").split(",")
+    if code.strip()
+)
+SAI_DEEPSEEK_ENDPOINT = os.environ.get("SAI_DEEPSEEK_ENDPOINT", "")
+SAI_DEEPSEEK_API_KEY = os.environ.get("SAI_DEEPSEEK_API_KEY", "")
+SAI_DEEPSEEK_MODEL = os.environ.get("SAI_DEEPSEEK_MODEL", "deepseek-chat")
 LOGOUT_REDIRECT_URL = "identity:login"
 
 EMAIL_BACKEND = os.environ.get(

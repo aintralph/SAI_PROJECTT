@@ -6,6 +6,7 @@ app_name = "inventory"
 
 urlpatterns = [
     path("", views.inventory_home, name="home"),
+    path("minimum/<uuid:public_id>/", views.minimum_stock, name="minimum_stock"),
     path("stock-request/", views.stock_request, name="stock_request"),
     path("replenishments/", views.replenishment_list, name="replenishment_list"),
     path(

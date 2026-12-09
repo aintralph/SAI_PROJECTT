@@ -15,6 +15,13 @@
   </div>
 </div>
 
+{% if can_record_issue %}
+  <nav class="workspace-links" aria-label="Stock issue views">
+    <a class="btn btn-ghost" href="{% url 'inventory:issue_list' %}?status=pending">Stock requests to fulfill</a>
+    <a class="btn btn-ghost" href="{% url 'inventory:issue_list' %}?view=missing">Missing stock referrals</a>
+    <a class="btn btn-ghost" href="{% url 'inventory:issue_list' %}">All stock issues</a>
+  </nav>
+{% endif %}
 <section class="panel">
   <div class="panel-head">
     <h2>Issue requests</h2>

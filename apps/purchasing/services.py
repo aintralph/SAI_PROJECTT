@@ -5,11 +5,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.audit.services import record_event
+from apps.integrations.supplier_demo import EXPECTED_DELIVERY, REVISED_QUOTE, queue_supplier_demo
 from apps.workflow.services import complete_entity_tasks, create_task
 from common.access import (
     can_approve_po as access_can_approve_po,
     can_manage_po,
     can_manage_sourcing,
+    ROLE_PROCUREMENT,
 )
 
 from .models import POApproval, PurchaseOrder, PurchaseOrderLine
@@ -92,6 +94,12 @@ def create_po_from_award(*, actor, award):
     POApproval.objects.create(
         purchase_order=po, step=2, role_name=STRATEGIC_LEAD
     )
+    for returned_id in PurchaseOrder.objects.filter(
+        requisition=requisition, status=PurchaseOrder.Status.RETURNED
+    ).values_list("pk", flat=True):
+        complete_entity_tasks(
+            tenant=po.tenant, entity_type="purchase_order", entity_id=returned_id, actor=actor
+        )
     requisition.status = requisition.Status.CONVERTED
     requisition.save(update_fields=["status", "updated_at"])
     create_task(
@@ -179,6 +187,10 @@ def approve_po(*, actor, purchase_order, note=""):
         )
         po.status = PurchaseOrder.Status.APPROVED
         po.approved_at = timezone.now()
+        queue_supplier_demo(
+            po.tenant, EXPECTED_DELIVERY, po, aggregate="purchase_order",
+            data={"order": po.reference},
+        )
         po.save(update_fields=["status", "approved_at", "updated_at"])
         complete_entity_tasks(
             tenant=po.tenant,
@@ -233,6 +245,52 @@ def reject_po(*, actor, purchase_order, note):
         entity_id=po.reference,
         summary=f"Rejected {po.reference}",
         after={"status": po.status, "reason": note},
+    )
+    return po
+
+
+@transaction.atomic
+def return_po(*, actor, purchase_order, note):
+    if not note.strip():
+        raise ValidationError("A return reason is required.")
+    po = PurchaseOrder.objects.select_for_update().get(pk=purchase_order.pk)
+    if not access_can_approve_po(actor, po):
+        raise ValidationError("This purchase order is outside your current review authority.")
+    step_number = 1 if po.status == PurchaseOrder.Status.PENDING_SITE_LEAD else 2
+    step = po.approvals.get(step=step_number)
+    step.status = POApproval.Status.RETURNED
+    step.approver = actor
+    step.note = note
+    step.decided_at = timezone.now()
+    step.save(update_fields=["status", "approver", "note", "decided_at"])
+    po.status = PurchaseOrder.Status.RETURNED
+    po.save(update_fields=["status", "updated_at"])
+    requisition = po.requisition
+    requisition.status = requisition.Status.APPROVED
+    requisition.save(update_fields=["status", "updated_at"])
+    complete_entity_tasks(
+        tenant=po.tenant, entity_type="purchase_order", entity_id=po.pk, actor=actor
+    )
+    create_task(
+        tenant=po.tenant,
+        entity_type="purchase_order",
+        entity_id=po.pk,
+        task_type="po_revision",
+        role_name=ROLE_PROCUREMENT,
+        title=f"Revise supplier quotation for {po.reference}",
+    )
+    record_event(
+        actor=actor,
+        tenant=po.tenant,
+        action="po.returned",
+        entity_type="purchase_order",
+        entity_id=po.reference,
+        summary=f"Returned {po.reference} for revision",
+        after={"step": step_number, "reason": note},
+    )
+    queue_supplier_demo(
+        po.tenant, REVISED_QUOTE, po, aggregate="purchase_order",
+        data={"order": po.reference, "return_reason": note},
     )
     return po
 

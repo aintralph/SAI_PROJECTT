@@ -2,16 +2,23 @@
 {% block title %}Replenishment requests | Inventory{% endblock %}
 {% block crumb %}Inventory / Replenishments{% endblock %}
 {% block topbar_actions %}
-  {% if can_request_replenishment %}
-    <a class="btn" href="{% url 'inventory:stock_request' %}">New replenishment request</a>
+  {% if can_request_replenishment or is_lead %}
+    <a class="btn" href="{% url 'inventory:stock_request' %}">{% if is_lead %}New replenishment proposal{% else %}New replenishment request{% endif %}</a>
   {% endif %}
 {% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Replenishment requests</h1><p>Stockroom requests awaiting Stockroom Lead approval before Purchasing receives them.</p></div>
+  <div><h1>Replenishment</h1><p>Priority proposals go through standard requisition review.</p></div>
 </div>
 
+{% if is_lead %}
 <section class="panel">
+  <div class="panel-head"><h2>My replenishment proposals</h2></div>
+  {% include "requisitions/partials/recent_table.html" with requisitions=proposals empty_title="No proposals yet" only %}
+</section>
+{% endif %}
+{% if not is_lead or can_approve_replenishment %}
+<section class="panel mt">
   <div class="panel-head"><h2>Requests</h2><span class="count">{{ requests|length }}</span></div>
   <div class="table-scroll">
     <table>
@@ -54,4 +61,5 @@
     </table>
   </div>
 </section>
+{% endif %}
 {% endblock %}

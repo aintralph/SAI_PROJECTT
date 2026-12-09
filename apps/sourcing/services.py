@@ -23,8 +23,11 @@ def require_procurement(actor):
 
 
 @transaction.atomic
-def create_rfq(*, actor, requisition, due_at=None, notes=""):
+def create_rfq(*, actor, requisition, due_at=None, notes="", comparison_criteria=""):
     require_procurement(actor)
+    requisition = requisition.__class__.objects.select_for_update().get(pk=requisition.pk)
+    if requisition.tenant_id != actor.profile.tenant_id:
+        raise ValidationError("This requisition is outside your workspace.")
     if requisition.status not in {
         requisition.Status.APPROVED,
         requisition.Status.URGENT,
@@ -49,6 +52,7 @@ def create_rfq(*, actor, requisition, due_at=None, notes=""):
         issued_at=timezone.now(),
         due_at=due_at,
         notes=notes,
+        comparison_criteria=comparison_criteria,
         created_by=actor,
     )
     requisition.status = requisition.Status.SOURCING
@@ -80,6 +84,26 @@ def create_rfq(*, actor, requisition, due_at=None, notes=""):
 
 
 @transaction.atomic
+def record_rfq_outreach(*, actor, rfq, reference):
+    require_procurement(actor)
+    rfq = RFQ.objects.select_for_update().get(pk=rfq.pk)
+    if rfq.tenant_id != actor.profile.tenant_id:
+        raise ValidationError("This RFQ is outside your workspace.")
+    if not rfq.is_open:
+        raise ValidationError("Only an open RFQ can be marked as sent.")
+    reference = reference.strip()
+    if not reference or len(reference) > 255:
+        raise ValidationError("Enter the authorized channel reference, up to 255 characters.")
+    rfq.outreach_reference = reference
+    rfq.save(update_fields=["outreach_reference", "updated_at"])
+    record_event(
+        actor=actor, tenant=rfq.tenant, action="rfq.outreach_recorded",
+        entity_type="rfq", entity_id=rfq.reference, summary=f"Recorded supplier outreach for {rfq.reference}",
+        after={"outreach_reference": reference},
+    )
+
+
+@transaction.atomic
 def record_quotation(
     *,
     actor,
@@ -89,6 +113,7 @@ def record_quotation(
     currency="PHP",
     valid_until=None,
     notes="",
+    evidence_reference="",
     line_data=None,
 ):
     require_procurement(actor)
@@ -110,6 +135,7 @@ def record_quotation(
             "tenant": rfq.tenant,
             "currency": currency,
             "valid_until": valid_until,
+            "evidence_reference": evidence_reference,
             "notes": notes,
             "created_by": actor,
         },
@@ -121,8 +147,8 @@ def record_quotation(
     for line in requisition_lines:
         data = line_data.get(line.id, {})
         try:
-            unit_price = Decimal(str(data.get("unit_price") or "0"))
-        except (InvalidOperation, TypeError, ValueError) as exc:
+            unit_price = Decimal(str(data["unit_price"]))
+        except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
             raise ValidationError("Enter a valid unit price for every line.") from exc
         if not unit_price.is_finite():
             raise ValidationError("Enter a valid unit price for every line.")
@@ -134,7 +160,7 @@ def record_quotation(
             requisition_line=line,
             quantity=quantity,
             unit_price=unit_price,
-            lead_time_days=int(data.get("lead_time_days") or 0),
+            lead_time_days=int(data["lead_time_days"]) if data.get("lead_time_days") not in (None, "") else None,
             warranty=str(data.get("warranty") or "")[:160],
             is_compliant=bool(data.get("is_compliant", True)),
             notes=str(data.get("notes") or "")[:255],
@@ -168,6 +194,9 @@ def record_quotation(
 @transaction.atomic
 def award_quotation(*, actor, rfq, quotation, rationale=""):
     require_procurement(actor)
+    if not rationale.strip():
+        raise ValidationError("Enter the rationale for selecting this supplier.")
+    rfq = RFQ.objects.select_for_update().get(pk=rfq.pk)
     if quotation.rfq_id != rfq.id:
         raise ValidationError("The quotation does not belong to this RFQ.")
     if rfq.status not in {RFQ.Status.QUOTES_RECEIVED, RFQ.Status.ISSUED}:

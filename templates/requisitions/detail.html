@@ -82,6 +82,7 @@
           <dt>Submitted</dt><dd>{{ requisition.submitted_at|date:"Y-m-d H:i"|default:"—" }}</dd>
           <dt>Decision</dt><dd>{{ requisition.decided_at|date:"Y-m-d H:i"|default:"—" }}</dd>
         </dl>
+        {% if requisition.evidence_reference %}<p><b>Supporting evidence</b> {{ requisition.evidence_reference }}</p>{% endif %}
         {% if requisition.justification %}
           <p class="note">{{ requisition.justification }}</p>
         {% endif %}
@@ -97,6 +98,7 @@
           <div class="field">
             <label for="note">Note or reason</label>
             <textarea class="input" id="note" name="note" rows="3" placeholder="Required for return or rejection" data-ai-writing="Requisition action note"></textarea>
+              {% if can_approve %}<p class="hint">Optional for approval. A reason is required to return or reject.</p>{% endif %}
           </div>
           <div class="button-row">
             {% if can_submit %}

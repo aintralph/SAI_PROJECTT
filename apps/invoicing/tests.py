@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
+from apps.integrations.supplier_demo import INVOICE_DRAFT, queue_supplier_demo
 from apps.inventory.models import Warehouse
 from apps.invoicing.models import Invoice, InvoiceMatch
 from apps.invoicing.services import (
@@ -416,3 +417,40 @@ class InvoicingFlowTests(TestCase):
         self.client.login(username="intake", password="test-pass")
         self.assertNotContains(self.client.get(url), "INV-HANDOFF")
         self.assertContains(self.client.get(url, {"view": "all"}), "INV-HANDOFF")
+
+    @override_settings(SAI_SUPPLIER_DEMO_TENANTS=("test",), SAI_DEEPSEEK_ENDPOINT="")
+    def test_supplier_demo_invoice_opens_with_accepted_receipt_amount(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            queue_supplier_demo(
+                self.tenant, INVOICE_DRAFT, self.delivery, aggregate="delivery",
+                data={"receipt": self.delivery.reference},
+            )
+        url = reverse("invoicing:create") + f"?demo_receipt={self.delivery.public_id}"
+        self.client.login(username="intake", password="test-pass")
+        home = self.client.get(reverse("invoicing:home"))
+        self.assertContains(home, "Review demo invoice")
+        page = self.client.get(url)
+        self.assertContains(page, "Simulated supplier invoice")
+        self.assertEqual(page.context["form"].initial["amount"], Decimal("382"))
+        self.assertFalse(Invoice.objects.exists())
+        self.client.login(username="finance", password="test-pass")
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_demo_payment_requires_demo_workspace_and_verified_finance(self):
+        invoice = self._log(invoice_number="INV-EMULATOR")
+        hand_off_invoice(actor=self.intake, invoice=invoice)
+        match_invoice(actor=self.finance, invoice=invoice)
+        url = reverse("invoicing:action", args=[invoice.public_id])
+        self.client.login(username="finance", password="test-pass")
+        with self.settings(SAI_PAYMENT_OFFICERS={self.tenant.code: (self.finance.pk,)}):
+            invoice = approve_invoice_for_payment(actor=self.finance, invoice=invoice)
+            self.assertEqual(self.client.post(url, {"action": "demo_payment"}).status_code, 403)
+        with self.settings(SAI_SUPPLIER_DEMO_TENANTS=(self.tenant.code,)):
+            self.client.post(url, {"action": "demo_payment"})
+            invoice.refresh_from_db()
+            self.assertEqual(invoice.status, Invoice.Status.APPROVED_FOR_PAYMENT)
+            with self.settings(SAI_PAYMENT_OFFICERS={self.tenant.code: (self.finance.pk,)}):
+                self.client.post(url, {"action": "demo_payment"})
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, Invoice.Status.PAID)
+        self.assertTrue(invoice.payment_reference.startswith("SIM-PAY-"))

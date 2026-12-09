@@ -58,6 +58,7 @@ class Invoice(BaseModel):
         default=Status.LOGGED,
         db_index=True,
     )
+    evidence_reference = models.CharField(max_length=255, blank=True)
     remarks = models.TextField(blank=True)
     logged_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

@@ -11,7 +11,8 @@ from apps.audit.services import record_event
 from apps.workflow.services import complete_entity_tasks, create_task
 from common.access import (
     can_approve_requisition,
-    can_approve_replenishment,
+    ROLE_STOCKROOM_LEAD,
+    has_role,
     can_cancel_requisition,
     can_submit_requisition,
 )
@@ -102,7 +103,7 @@ def create_stockroom_urgency_request(
     this service directly; they create a ``ReplenishmentRequest`` first.
     """
 
-    if not can_approve_replenishment(actor):
+    if not has_role(actor, ROLE_STOCKROOM_LEAD):
         raise ValidationError("Stockroom Lead approval is required.")
     profile = getattr(actor, "profile", None)
     if profile is None or profile.tenant_id is None:

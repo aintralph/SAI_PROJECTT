@@ -118,7 +118,7 @@
   </div>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>Material</th><th>Warehouse</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Last movement</th></tr></thead>
+      <thead><tr><th>Material</th><th>Warehouse</th><th>On hand</th><th>Reserved</th><th>Available</th>{% if show_minimum %}<th>Minimum stock</th>{% else %}<th>Last movement</th>{% endif %}</tr></thead>
       <tbody>
         {% for balance in balances %}
           <tr>
@@ -127,7 +127,16 @@
             <td>{{ balance.quantity_on_hand|clean_number }} {{ balance.material.unit }}</td>
             <td>{{ balance.quantity_reserved|clean_number }}</td>
             <td>{{ balance.available|clean_number }} {{ balance.material.unit }}</td>
-            <td>{{ balance.last_movement_at|date:"Y-m-d H:i"|default:"—" }}</td>
+            {% if show_minimum %}
+              <td>
+                {% if balance.minimum_stock != None %}{{ balance.minimum_stock|clean_number }} {{ balance.material.unit }}{% endif %}
+                {% if balance.below_minimum %}
+                  <span class="badge badge-neutral">Replenishment candidate</span>
+                  <a href="{% url 'inventory:stock_request' %}?material={{ balance.material_id }}">Propose replenishment</a>
+                {% endif %}
+                <a href="{% url 'inventory:minimum_stock' balance.public_id %}">{% if balance.minimum_stock == None %}Set minimum{% else %}Edit minimum{% endif %}</a>
+              </td>
+            {% else %}<td>{{ balance.last_movement_at|date:"Y-m-d H:i"|default:"—" }}</td>{% endif %}
           </tr>
         {% empty %}
           <tr><td colspan="6"><div class="empty"><h3>No stock balances</h3><p>Receipts will create balances automatically.</p></div></td></tr>

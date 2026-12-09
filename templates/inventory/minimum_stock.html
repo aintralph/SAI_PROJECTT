@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Minimum stock | SAI Platform{% endblock %}
+{% block crumb %}Stock balances / Minimum stock{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Minimum stock</h1><p>{{ balance.material.name }} ? {{ balance.warehouse.name }}</p></div>
+<form method="post" class="panel panel-body stack">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <p class="hint">Leave blank to clear the threshold. Available stock at or below the minimum is flagged for review.</p>
+  <div class="button-row">
+    <a class="btn btn-ghost" href="{% url 'inventory:home' %}">Cancel</a>
+    <button type="submit" class="btn btn-primary">Save minimum</button>
+  </div>
+</form>
+{% endblock %}

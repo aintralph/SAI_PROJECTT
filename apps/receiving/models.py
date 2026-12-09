@@ -72,6 +72,7 @@ class Delivery(BaseModel):
     )
     end_user_checked_at = models.DateTimeField(null=True, blank=True)
     end_user_notes = models.TextField(blank=True)
+    evidence_reference = models.CharField(max_length=255, blank=True)
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

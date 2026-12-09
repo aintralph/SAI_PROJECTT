@@ -1,4 +1,5 @@
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -7,7 +8,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from apps.integrations.supplier_demo import INVOICE_DRAFT, demo_enabled, demo_events
 from apps.purchasing.models import PurchaseOrder
+from apps.receiving.models import Delivery
 from common.access import (
     CAP_VIEW_OPERATIONS,
     can_approve_payment,
@@ -72,6 +75,14 @@ def invoice_home(request):
             invoices = invoices.filter(status=Invoice.Status.LOGGED)
         else:
             invoices = invoices.filter(status__in=Invoice.REVIEW_STATUSES)
+    demo_receipts = []
+    if intake and not show_history and demo_enabled(tenant):
+        events = demo_events(tenant, INVOICE_DRAFT)
+        logged_receipts = Invoice.objects.filter(tenant=tenant, invoice_number__startswith="SIM-INV-", delivery_id__isnull=False).values("delivery_id")
+        demo_receipts = Delivery.objects.filter(
+            tenant=tenant, pk__in=[int(event.aggregate_id) for event in events],
+            status__in=Delivery.ACCEPTED_STATUSES,
+        ).exclude(pk__in=logged_receipts).select_related("supplier", "purchase_order")[:30]
     heading = "Invoice intake" if intake else "Invoice review" if finance else "Invoice records"
     section = "Invoice history" if show_history else "Awaiting handoff" if intake else "Finance review queue"
     return render(
@@ -79,6 +90,7 @@ def invoice_home(request):
         "invoicing/home.html",
         {
             "invoices": invoices[:200],
+            "demo_receipts": demo_receipts,
             "statuses": [choice for choice in Invoice.Status.choices if not finance or choice[0] != Invoice.Status.LOGGED],
             "selected_status": status,
             "can_intake": intake,
@@ -107,8 +119,37 @@ def invoice_create(request):
             initial["purchase_order"] = po
             initial["currency"] = po.currency
             initial["amount"] = po.total
+    demo_receipt = None
+    demo_reference = request.GET.get("demo_receipt")
+    if demo_reference:
+        try:
+            demo_id = UUID(demo_reference)
+        except ValueError as exc:
+            raise PermissionDenied("Invalid demo receipt.") from exc
+        demo_receipt = get_object_or_404(
+            Delivery.objects.select_related("purchase_order"),
+            tenant=tenant, public_id=demo_id, status__in=Delivery.ACCEPTED_STATUSES,
+        )
+        event = demo_events(tenant, INVOICE_DRAFT).filter(aggregate_id=str(demo_receipt.pk)).first()
+        if event is None:
+            raise PermissionDenied("Supplier demo is unavailable for this receipt.")
+        lines = list(demo_receipt.lines.select_related("purchase_order_line"))
+        initial.update({
+            "purchase_order": demo_receipt.purchase_order,
+            "delivery": demo_receipt,
+            "invoice_number": f"SIM-INV-{demo_receipt.reference}",
+            "invoice_date": timezone.localdate(),
+            "amount": sum(line.quantity_accepted * line.purchase_order_line.unit_price for line in lines).quantize(Decimal("0.0001")),
+            "quantity_invoiced": sum(line.quantity_accepted for line in lines),
+            "currency": demo_receipt.purchase_order.currency,
+            "evidence_reference": f"Demo supplier packet {event.public_id}",
+            "remarks": event.payload.get("supplier_note", ""),
+        })
     if request.method == "POST":
-        form = InvoiceForm(request.POST, tenant=tenant)
+        form = InvoiceForm(request.POST, tenant=tenant, initial=initial)
+        if demo_receipt:
+            for name in ("purchase_order", "delivery", "invoice_number", "evidence_reference"):
+                form.fields[name].disabled = True
         if form.is_valid():
             try:
                 invoice = log_invoice(
@@ -123,6 +164,7 @@ def invoice_create(request):
                     ),
                     currency=form.cleaned_data.get("currency") or "PHP",
                     remarks=form.cleaned_data.get("remarks") or "",
+                    evidence_reference=form.cleaned_data.get("evidence_reference", ""),
                 )
             except ValidationError as exc:
                 form.add_error(None, "; ".join(exc.messages))
@@ -131,7 +173,10 @@ def invoice_create(request):
                 return redirect(invoice)
     else:
         form = InvoiceForm(tenant=tenant, initial=initial)
-    return render(request, "invoicing/form.html", {"form": form})
+        if demo_receipt:
+            for name in ("purchase_order", "delivery", "invoice_number", "evidence_reference"):
+                form.fields[name].disabled = True
+    return render(request, "invoicing/form.html", {"form": form, "demo_receipt": demo_receipt})
 
 
 @login_required
@@ -194,6 +239,7 @@ def invoice_detail(request, public_id):
             "can_release": finance and invoice.status == Invoice.Status.ON_HOLD,
             "can_cancel": intake and invoice.status == Invoice.Status.LOGGED,
             "finance_history": finance_history,
+            "demo_payment": demo_enabled(tenant),
             # Older rows combine Finance and intake notes in one field.
             "can_open_po": can_view_purchase_order(request.user, invoice.purchase_order),
             "can_open_receipt": can_view_delivery(request.user, invoice.delivery),
@@ -221,6 +267,14 @@ def invoice_action(request, public_id):
         elif action == "approve_payment":
             approve_invoice_for_payment(
                 actor=request.user, invoice=invoice, note=note
+            )
+        elif action == "demo_payment":
+            if not demo_enabled(tenant):
+                raise PermissionDenied
+            record_payment(
+                actor=request.user, invoice=invoice, amount=invoice.amount,
+                reference=f"SIM-PAY-{invoice.reference}", method="Demo payment emulator",
+                notes="Simulated payment. No funds moved.",
             )
         elif action == "record_payment":
             try:

@@ -40,7 +40,7 @@
 
     <section class="panel mt">
       <div class="panel-head">
-        <h2>Quotations</h2>
+        <h2>Quotation comparison</h2>
         <div class="inline">
           <span class="count">{{ rfq.quotations.count }}</span>
           {% if rfq.is_open and can_manage_sourcing %}
@@ -48,9 +48,12 @@
           {% endif %}
         </div>
       </div>
+      {% if rfq.comparison_criteria %}
+        <div class="panel-body"><b>Approved criteria</b> {{ rfq.comparison_criteria }}</div>
+      {% endif %}
       <div class="table-scroll">
         <table>
-          <thead><tr><th>Supplier</th><th>Reference</th><th>Total</th><th>Lead time</th><th>Warranty</th><th>Compliant</th><th>Status</th><th>Award</th></tr></thead>
+          <thead><tr><th>Supplier</th><th>Reference</th><th>Total</th><th>Lead time</th><th>Warranty</th><th>Quote evidence</th><th>Status</th><th>Award</th></tr></thead>
           <tbody>
             {% for row in quotation_rows %}
               <tr data-ai-context-quotation="{{ row.quotation.reference }}"
@@ -60,9 +63,9 @@
                 <td>{{ row.quotation.supplier.name }}</td>
                 <td>{{ row.quotation.reference }}</td>
                 <td>{{ row.quotation.total_amount|currency_amount:row.quotation.currency }}</td>
-                <td>{{ row.lead_time }} day{{ row.lead_time|pluralize }}</td>
+                <td>{% if row.lead_time is None %}Unspecified{% else %}{{ row.lead_time }} day{{ row.lead_time|pluralize }}{% endif %}</td>
                 <td>{{ row.warranty }}</td>
-                <td>{% if row.compliant %}Yes{% else %}<span class="badge badge-neutral">No</span>{% endif %}</td>
+                <td>{{ row.quotation.evidence_reference|default:"Pending evidence reference" }}</td>
                 <td><span class="badge badge-neutral">{{ row.quotation.get_status_display }}</span></td>
                 <td>
                   {% if can_award %}
@@ -101,6 +104,26 @@
         {% if rfq.notes %}<p class="note">{{ rfq.notes }}</p>{% endif %}
       </div>
     </section>
+    {% if can_manage_sourcing %}
+      <section class="panel">
+        <div class="panel-head"><h2>Supplier outreach</h2></div>
+        <div class="panel-body stack">
+          <a class="btn btn-ghost" href="{% url 'sourcing:supplier_brief' rfq.public_id %}">Download supplier RFQ</a>
+          {% if rfq.outreach_reference %}<p>Channel reference {{ rfq.outreach_reference }}</p>{% endif %}
+          {% if rfq.is_open %}
+            <form method="post" action="{% url 'sourcing:record_outreach' rfq.public_id %}" class="stack">
+              {% csrf_token %}
+              <div class="field">
+                <label for="outreach-reference">Authorized channel reference</label>
+                <input class="input" id="outreach-reference" name="reference" maxlength="255" required>
+                <p class="hint">Send the supplier brief through the approved channel, then record its reference here.</p>
+              </div>
+              <button class="btn" type="submit">Record supplier outreach</button>
+            </form>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
     {% if award %}
       <section class="panel mt">
         <div class="panel-head"><h2>Award</h2></div>

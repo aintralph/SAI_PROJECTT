@@ -16,6 +16,7 @@ class PurchaseOrder(BaseModel):
             "Pending Strategic Lead approval",
         )
         APPROVED = "approved", "Approved"
+        RETURNED = "returned", "Returned for revision"
         REJECTED = "rejected", "Rejected"
         SENT = "sent", "Sent to supplier"
         CONFIRMED = "confirmed", "Supplier confirmed"
@@ -147,6 +148,7 @@ class POApproval(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         APPROVED = "approved", "Approved"
+        RETURNED = "returned", "Returned for revision"
         REJECTED = "rejected", "Rejected"
 
     purchase_order = models.ForeignKey(

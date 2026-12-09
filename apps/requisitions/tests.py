@@ -120,13 +120,14 @@ class RequisitionAccessTests(TestCase):
             self.site_lead,
             self.strategic_lead,
             self.admin,
+            self.stockroom_lead,
         ]:
             self.client.force_login(user)
             self.assertEqual(
                 self.client.get(reverse("requisitions:list")).status_code, 200
             )
 
-        for user in [self.stockroom, self.stockroom_lead, self.invoice_coord, self.finance, self.staff_no_role]:
+        for user in [self.stockroom, self.invoice_coord, self.finance, self.staff_no_role]:
             self.client.force_login(user)
             self.assertEqual(
                 self.client.get(reverse("requisitions:list")).status_code, 403
@@ -526,7 +527,7 @@ class RequisitionAccessTests(TestCase):
             self.client.get(
                 self.stockroom_requisition.get_absolute_url()
             ).status_code,
-            403,
+            200,
         )
 
     def test_readonly_roles_get_no_requisition_actions(self):

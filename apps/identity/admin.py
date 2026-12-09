@@ -5,6 +5,7 @@ from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import UserChangeForm
 from django.contrib.auth.models import Group
 
+from apps.audit.services import record_event
 from common.access import ROLE_ADMIN, is_admin_user
 from common.admin_site import MasterDataAdmin, TenantAdminScope, WorkflowRecordAdmin
 from common.roles import ROLE_CODES
@@ -90,3 +91,29 @@ class WorkspaceUserAdmin(TenantAdminScope, UserAdmin):
             UserProfile.objects.get_or_create(
                 user=obj, defaults={"tenant": request.user.profile.tenant}
             )
+
+
+    def log_addition(self, request, obj, message):
+        result = super().log_addition(request, obj, message)
+        self._record_account_change(request, obj, "created")
+        return result
+
+    def log_change(self, request, obj, message):
+        result = super().log_change(request, obj, message)
+        if message:
+            self._record_account_change(request, obj, "updated")
+        return result
+
+    def _record_account_change(self, request, obj, change):
+        record_event(
+            actor=request.user,
+            tenant=request.user.profile.tenant,
+            action=f"account.{change}",
+            entity_type="user",
+            entity_id=obj.get_username(),
+            summary=f"Workspace account {change}",
+            after={
+                "roles": list(obj.groups.filter(name__in=ROLE_CODES).values_list("name", flat=True)),
+                "active": obj.is_active,
+            },
+        )

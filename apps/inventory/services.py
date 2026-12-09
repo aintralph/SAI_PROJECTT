@@ -7,6 +7,8 @@ from django.utils import timezone
 from apps.audit.services import record_event
 from apps.workflow.services import complete_entity_tasks, create_task
 from common.access import (
+    ROLE_STOCKROOM_LEAD,
+    has_role,
     can_acknowledge_issue,
     can_approve_adjustment,
     can_approve_replenishment,
@@ -160,8 +162,13 @@ def issue_requested_stock(*, actor, issue_request, warehouse):
     issue = IssueRequest.objects.select_for_update().get(pk=issue_request.pk)
     if issue.status != IssueRequest.Status.PENDING:
         raise ValidationError("This issue request is no longer pending.")
-    if warehouse.tenant_id != issue.tenant_id:
-        raise ValidationError("The warehouse does not belong to this tenant.")
+    if warehouse.tenant_id != issue.tenant_id or actor.profile.tenant_id != issue.tenant_id:
+        raise ValidationError("The warehouse or issue is outside your workspace.")
+    if issue.requisition and issue.requisition.status not in {
+        issue.requisition.Status.APPROVED, issue.requisition.Status.SOURCING,
+        issue.requisition.Status.CONVERTED,
+    }:
+        raise ValidationError("The linked requisition must be approved before stock can be issued.")
     post_movement(
         actor=actor,
         warehouse=warehouse,
@@ -248,8 +255,10 @@ def acknowledge_issue_request(*, actor, issue_request, note=""):
 
 
 @transaction.atomic
-def dispute_issue_request(*, actor, issue_request, note):
-    if not note:
+def dispute_issue_request(*, actor, issue_request, note="", reason="", evidence=""):
+    if reason and (reason not in IssueRequest.DisputeReason.values or not evidence.strip()):
+        raise ValidationError("Choose a dispute reason and enter the evidence.")
+    if not (note or reason):
         raise ValidationError("Describe the condition dispute.")
     if not can_acknowledge_issue(actor):
         raise ValidationError("Issue acknowledgement access is required.")
@@ -260,7 +269,9 @@ def dispute_issue_request(*, actor, issue_request, note):
         raise ValidationError("This issue is not awaiting acknowledgement.")
     issue.status = IssueRequest.Status.DISPUTED
     issue.dispute_note = note
-    issue.save(update_fields=["status", "dispute_note", "updated_at"])
+    issue.dispute_reason = reason
+    issue.dispute_evidence = evidence
+    issue.save(update_fields=["status", "dispute_note", "dispute_reason", "dispute_evidence", "updated_at"])
     complete_entity_tasks(
         tenant=issue.tenant,
         entity_type="issue_request",
@@ -283,7 +294,7 @@ def dispute_issue_request(*, actor, issue_request, note):
         entity_type="issue_request",
         entity_id=issue.reference,
         summary=f"Disputed condition of {issue.reference}",
-        after={"note": note},
+        after={"note": note, "reason": reason, "evidence": evidence},
     )
     return issue
 
@@ -326,6 +337,51 @@ def resolve_issue_request(*, actor, issue_request, note):
         after={"note": note},
     )
     return issue
+
+
+@transaction.atomic
+def request_missing_stock_review(*, actor, issue_request, note):
+    if not can_resolve_issue_dispute(actor) or not note.strip():
+        raise ValidationError("Stockroom Lead must enter a review reason.")
+    issue = IssueRequest.objects.select_for_update().get(
+        pk=issue_request.pk, tenant_id=actor.profile.tenant_id
+    )
+    if issue.status != IssueRequest.Status.DISPUTED or issue.dispute_reason != IssueRequest.DisputeReason.MISSING:
+        raise ValidationError("Only open missing-quantity disputes can be referred.")
+    if issue.replenishment_review_requested_at:
+        raise ValidationError("This dispute was already referred.")
+    issue.replenishment_review_requested_at = timezone.now()
+    issue.save(update_fields=["replenishment_review_requested_at", "updated_at"])
+    create_task(
+        tenant=issue.tenant, entity_type="issue_request", entity_id=issue.pk,
+        task_type="issue_replenishment_review", role_name="stockroom",
+        title=f"Review missing stock for {issue.reference}", payload={"note": note},
+    )
+    record_event(
+        actor=actor, tenant=issue.tenant, action="issue.replenishment_review_requested",
+        entity_type="issue_request", entity_id=issue.reference,
+        summary=f"Referred missing stock for {issue.reference}", after={"note": note},
+    )
+    return issue
+
+
+@transaction.atomic
+def update_minimum_stock(*, actor, balance, minimum_stock):
+    if not has_role(actor, ROLE_STOCKROOM_LEAD):
+        raise ValidationError("Stockroom Lead access is required.")
+    balance = StockBalance.objects.select_for_update().get(
+        pk=balance.pk, tenant_id=actor.profile.tenant_id
+    )
+    previous = balance.minimum_stock
+    balance.minimum_stock = minimum_stock
+    balance.save(update_fields=["minimum_stock", "updated_at"])
+    record_event(
+        actor=actor, tenant=balance.tenant, action="inventory.minimum_updated",
+        entity_type="material", entity_id=balance.material.code,
+        summary=f"Updated minimum stock for {balance.material.code}",
+        before={"minimum_stock": str(previous)}, after={"minimum_stock": str(minimum_stock)},
+    )
+    return balance
 
 
 # ---------------------------------------------------------------------------

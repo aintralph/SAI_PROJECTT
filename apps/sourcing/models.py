@@ -38,6 +38,8 @@ class RFQ(BaseModel):
     )
     issued_at = models.DateTimeField(null=True, blank=True)
     due_at = models.DateField(null=True, blank=True)
+    outreach_reference = models.CharField(max_length=255, blank=True)
+    comparison_criteria = models.CharField(max_length=1000, blank=True)
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -104,6 +106,7 @@ class Quotation(BaseModel):
         max_length=20, choices=Source.choices, default=Source.MANUAL
     )
     received_at = models.DateTimeField(default=timezone.now)
+    evidence_reference = models.CharField(max_length=255, blank=True)
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -140,7 +143,7 @@ class QuotationLine(models.Model):
     )
     quantity = models.DecimalField(max_digits=18, decimal_places=4)
     unit_price = models.DecimalField(max_digits=18, decimal_places=4, default=0)
-    lead_time_days = models.PositiveIntegerField(default=0)
+    lead_time_days = models.PositiveIntegerField(null=True, blank=True)
     warranty = models.CharField(max_length=160, blank=True)
     is_compliant = models.BooleanField(default=True)
     notes = models.CharField(max_length=255, blank=True)

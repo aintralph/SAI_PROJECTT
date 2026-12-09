@@ -11,6 +11,7 @@ from django.urls import reverse
 
 from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
+from apps.integrations.models import OutboxEvent
 from apps.inventory.forms import StockUrgencyForm
 from apps.inventory.models import ReplenishmentRequest, StockBalance, Warehouse
 from apps.purchasing.models import PurchaseOrder
@@ -774,6 +775,37 @@ class SourcingFlowTests(TestCase):
         self.assertContains(
             self.client.get(reverse("purchasing:list"), {"view": "all"}), po.reference
         )
+
+    @override_settings(
+        SAI_SUPPLIER_DEMO_TENANTS=("test",),
+        SAI_DEEPSEEK_ENDPOINT="",
+        SAI_DEEPSEEK_API_KEY="",
+    )
+    def test_returned_po_routes_demo_revision_and_requires_new_review(self):
+        _, po = self._award()
+        self.client.login(username="sitelead", password="test-pass")
+        url = reverse("purchasing:action", args=[po.public_id])
+        self.client.post(url, {"action": "return"})
+        po.refresh_from_db()
+        self.assertEqual(po.status, PurchaseOrder.Status.PENDING_SITE_LEAD)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(url, {"action": "return", "note": "Clarify warranty terms"})
+        po.refresh_from_db()
+        self.assertEqual(po.status, PurchaseOrder.Status.RETURNED)
+        self.assertTrue(OutboxEvent.objects.filter(
+            event_type="demo.supplier.revised_quote", status=OutboxEvent.Status.PUBLISHED,
+        ).exists())
+        with self.assertRaises(ValidationError):
+            send_po(actor=self.procurement, purchase_order=po)
+        self.client.login(username="procurement", password="test-pass")
+        self.assertContains(self.client.get(reverse("workflow:tasks")), po.reference)
+        self.assertContains(self.client.get(po.get_absolute_url()), "Simulated supplier response")
+        rfq = create_rfq(actor=self.procurement, requisition=po.requisition)
+        quote_url = reverse("sourcing:quotation_create", args=[rfq.public_id])
+        self.assertContains(self.client.get(quote_url, {"demo": "1"}), "Simulated revised quotation")
+        response = self.client.get(reverse("sourcing:supplier_brief", args=[rfq.public_id]))
+        self.assertContains(response, rfq.reference)
+        self.assertNotContains(response, po.award.quotation.reference)
 
     def test_new_rfq_page_shows_pr_lines_stock_check_and_excludes_sourcing_prs(self):
         warehouse = Warehouse.objects.create(

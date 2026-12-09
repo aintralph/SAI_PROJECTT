@@ -2,7 +2,7 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from apps.audit.models import AuditEvent
+from apps.audit.views import activity_events
 from apps.inventory.models import IssueRequest, StockBalance
 from apps.invoicing.models import Invoice
 from apps.purchasing.models import PurchaseOrder
@@ -127,8 +127,7 @@ def home(request):
             payment = invoices.filter(status=Invoice.Status.APPROVED_FOR_PAYMENT)
             tiles.append(_tile("Payments to record", invoice_list + "?status=approved_for_payment",
                                "approved", "green", payment.count()))
-    elif role == access.ROLE_ADMIN:
-        context["audit_events"] = AuditEvent.objects.filter(tenant=tenant).select_related("actor")[:8]
+    context["activity"] = activity_events(user)[:3]
     context["tiles"] = tiles
     return render(request, "dashboard/home.html", context)
 

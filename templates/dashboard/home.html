@@ -186,28 +186,14 @@
         </table>
       </div>
     </section>
-  {% elif is_system_administrator %}
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Recent audit activity</h2>
-        <a class="btn btn-ghost btn-sm" href="{% url 'audit:list' %}">Open audit trail</a>
-      </div>
-      <div class="table-scroll">
-        <table>
-          <thead><tr><th>When</th><th>Activity</th><th>Actor</th></tr></thead>
-          <tbody>
-          {% for event in audit_events %}
-            <tr>
-              <td>{{ event.created_at|date:"Y-m-d H:i" }}</td><td>{{ event.summary|default:event.action }}</td>
-              <td>{{ event.actor.get_username|default:"System" }}</td>
-            </tr>
-          {% empty %}
-            <tr><td colspan="3"><div class="empty"><h3>No audit activity yet</h3></div></td></tr>
-          {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </section>
   {% endif %}
+
+  <section class="panel mt">
+    <div class="panel-head">
+      <h2>{% if is_system_administrator %}Recent audit activity{% else %}My latest actions{% endif %}</h2>
+      <a class="btn btn-ghost btn-sm" href="{% url 'audit:history' %}">View history</a>
+    </div>
+    {% include "audit/activity_table.html" with events=activity show_actor=is_system_administrator only %}
+  </section>
 {% endif %}
 {% endblock %}

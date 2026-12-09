@@ -3,7 +3,7 @@ from django import forms
 from apps.catalog.models import Material
 from apps.requisitions.models import Requisition
 
-from .models import StockAdjustment
+from .models import IssueRequest, StockAdjustment
 
 
 class StockUrgencyForm(forms.Form):
@@ -136,3 +136,18 @@ class StockAdjustmentForm(forms.ModelForm):
             ).order_by("name")
         for field in self.fields.values():
             field.widget.attrs.setdefault("class", "input")
+
+
+class IssueDisputeForm(forms.Form):
+    reason = forms.ChoiceField(choices=[("", "Choose a reason"), *IssueRequest.DisputeReason.choices])
+    evidence = forms.CharField(max_length=2000, label="Evidence or document reference", widget=forms.Textarea(attrs={"rows": 2}))
+    note = forms.CharField(max_length=2000, required=False, label="Additional details", widget=forms.Textarea(attrs={"rows": 2}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "input"
+
+
+class MinimumStockForm(forms.Form):
+    minimum_stock = forms.DecimalField(required=False, min_value=0, max_digits=18, decimal_places=4)

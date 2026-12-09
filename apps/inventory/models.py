@@ -52,6 +52,7 @@ class StockBalance(BaseModel):
     quantity_reserved = models.DecimalField(
         max_digits=18, decimal_places=4, default=0
     )
+    minimum_stock = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
     last_movement_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(BaseModel.Meta):
@@ -68,6 +69,10 @@ class StockBalance(BaseModel):
 
     def __str__(self):
         return f"{self.material} @ {self.warehouse}: {self.quantity_on_hand}"
+
+    @property
+    def below_minimum(self):
+        return self.minimum_stock is not None and self.available <= self.minimum_stock
 
     @property
     def available(self):
@@ -179,7 +184,16 @@ class IssueRequest(BaseModel):
     )
     issued_at = models.DateTimeField(null=True, blank=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)
+    class DisputeReason(models.TextChoices):
+        MISSING = "missing", "Missing quantity"
+        DAMAGED = "damaged", "Damaged item"
+        WRONG = "wrong", "Wrong material"
+        OTHER = "other", "Other"
+
     dispute_note = models.TextField(blank=True)
+    dispute_reason = models.CharField(max_length=20, choices=DisputeReason.choices, blank=True)
+    dispute_evidence = models.TextField(blank=True)
+    replenishment_review_requested_at = models.DateTimeField(null=True, blank=True)
     resolution_note = models.TextField(blank=True)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

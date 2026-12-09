@@ -2,6 +2,7 @@
 {% block title %}Log invoice | Invoicing{% endblock %}
 {% block crumb %}Invoicing / Log invoice{% endblock %}
 {% block content %}
+{% if demo_receipt %}<div class="alert alert-info">Simulated supplier invoice for {{ demo_receipt.reference }}. Review the draft before logging it in this demo workspace.</div>{% endif %}
 <div class="page-head">
   <div><h1>Log supplier invoice</h1><p>Link the invoice to its purchase order and, when available, the receipt. Then hand it off to Finance.</p></div>
 </div>

@@ -21,7 +21,7 @@ class RequisitionForm(forms.ModelForm):
 
     class Meta:
         model = Requisition
-        fields = ["needed_by", "justification"]
+        fields = ["needed_by", "justification", "evidence_reference"]
         widgets = {
             "justification": forms.Textarea(attrs={"rows": 3, "data-ai-writing-custom": ""}),
             "needed_by": forms.DateInput(attrs={"type": "date"}),

@@ -5,6 +5,7 @@ from django.contrib.auth.models import Group, Permission
 from django.test import TestCase
 from django.urls import reverse
 
+from apps.audit.models import AuditEvent
 from apps.catalog.models import Supplier
 from apps.identity.models import Tenant, UserProfile
 from apps.workflow.models import WorkflowTask
@@ -55,7 +56,7 @@ class WorkspaceLoginTests(TestCase):
             "Stockroom operations", ["My tasks", "Receiving", "Stock issues", "Inventory"], "Pending inspection",
         ),
         "stockroom-lead": (
-            "Stock balance overview", ["Stock balances"], "Browse balances",
+            "Stock balance overview", ["My tasks", "Stock balances", "Replenishment", "Stock issues"], "Browse balances",
         ),
         "invoice-intake-coordinator": (
             "Invoice intake", ["My tasks", "Invoice intake"], "Awaiting handoff",
@@ -88,7 +89,7 @@ class WorkspaceLoginTests(TestCase):
             with self.subTest(role=role):
                 self.login(role)
                 dashboard = self.client.get(reverse("dashboard:home"))
-                self.assertEqual(Navigation(dashboard).labels, ["Dashboard", *tabs])
+                self.assertEqual(Navigation(dashboard).labels, ["Dashboard", *tabs, "History"])
                 self.assertContains(dashboard, f"<h1>{heading}</h1>", html=True)
                 self.assertContains(dashboard, main_panel)
                 for other_role, (_, _, other_panel) in self.workspaces.items():
@@ -98,15 +99,15 @@ class WorkspaceLoginTests(TestCase):
                 for route, allowed in {
                     "workflow:tasks": True,
                     "requisitions:create": role == "requestor",
-                    "requisitions:list": role in buying_roles | {"requestor", "procurement-odm", "system-administrator"},
+                    "requisitions:list": role in buying_roles | {"requestor", "procurement-odm", "system-administrator", "stockroom-lead"},
                     "receiving:my_deliveries": False,
                     "inventory:issue_create": role == "requestor",
-                    "inventory:issue_list": role in {"stockroom", "requestor"},
+                    "inventory:issue_list": role in {"stockroom", "stockroom-lead", "requestor"},
                     "receiving:home": role in buying_roles | {"stockroom", "system-administrator"},
                     "inventory:home": role in {"system-administrator", "requestor", "stockroom", "stockroom-lead", "procurement-specialist"},
-                    "inventory:stock_request": False,
+                    "inventory:stock_request": role == "stockroom-lead",
                     "inventory:adjustment_create": False,
-                    "inventory:replenishment_list": False,
+                    "inventory:replenishment_list": role == "stockroom-lead",
                     "sourcing:rfq_create": role == "procurement-specialist",
                     "sourcing:home": role in buying_roles | {"system-administrator"},
                     "purchasing:list": role in buying_roles | {"system-administrator"},
@@ -136,6 +137,33 @@ class WorkspaceLoginTests(TestCase):
         self.tenant.is_active = False
         self.tenant.save()
         self.assertEqual(self.client.get(reverse("requisitions:create")).status_code, 403)
+
+    def test_history_is_personal_and_dashboard_limits_activity(self):
+        requestor = self.users["requestor"]
+        reviewer = self.users["procurement-odm"]
+        for index in range(5):
+            AuditEvent.objects.create(
+                tenant=self.tenant, actor=requestor, action="test", summary=f"Request action {index}",
+            )
+        AuditEvent.objects.create(
+            tenant=self.tenant, actor=reviewer, action="test", summary="ODM action",
+        )
+        other_tenant = Tenant.objects.create(code="other-log", name="Other workspace")
+        AuditEvent.objects.create(tenant=other_tenant, action="test", summary="Outside workspace")
+
+        self.login("requestor")
+        dashboard = self.client.get(reverse("dashboard:home"))
+        self.assertContains(dashboard, "Request action 4")
+        self.assertNotContains(dashboard, "Request action 1")
+        history = self.client.get(reverse("audit:history"))
+        self.assertContains(history, "Request action 0")
+        self.assertNotContains(history, "ODM action")
+
+        self.login("system-administrator")
+        history = self.client.get(reverse("audit:history"))
+        self.assertContains(history, "Request action 0")
+        self.assertContains(history, "ODM action")
+        self.assertNotContains(history, "Outside workspace")
 
     def test_admin_scope_and_misassigned_tasks(self):
         other = Tenant.objects.create(code="other", name="Other Workspace")
@@ -174,3 +202,19 @@ class WorkspaceLoginTests(TestCase):
         self.assertContains(tasks, "Assigned review")
         for title in ["Misassigned ODM review", "Other tenant review", "Undelegated payment"]:
             self.assertNotContains(tasks, title)
+
+    def test_admin_role_changes_appear_in_workspace_history(self):
+        operator = self.users["requestor"]
+        self.login("system-administrator")
+        response = self.client.post(
+            reverse("admin:auth_user_change", args=[operator.pk]),
+            {
+                "username": operator.username,
+                "is_active": "on",
+                "groups": [Group.objects.get(name="finance").pk],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        event = AuditEvent.objects.get(action="account.updated", entity_id=operator.username)
+        self.assertEqual(event.after["roles"], ["finance"])
+        self.assertContains(self.client.get(reverse("audit:history")), "Workspace account updated")

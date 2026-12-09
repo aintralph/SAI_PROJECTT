@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}History | SAI Platform{% endblock %}
+{% block crumb %}History{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{% if show_actor %}Workspace history{% else %}My history{% endif %}</h1></div>
+<section class="panel">
+  {% include "audit/activity_table.html" with events=page.object_list show_actor=show_actor only %}
+  {% if page.has_other_pages %}
+    <nav class="panel-body workspace-links" aria-label="History pages">
+      {% if page.has_previous %}<a class="btn btn-ghost" href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
+      <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}<a class="btn btn-ghost" href="?page={{ page.next_page_number }}">Next</a>{% endif %}
+    </nav>
+  {% endif %}
+</section>
+{% endblock %}

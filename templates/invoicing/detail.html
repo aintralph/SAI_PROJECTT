@@ -19,6 +19,7 @@
       <div class="panel-head"><h2>Invoice</h2></div>
       <div class="panel-body">
         <dl class="kv">
+          {% if invoice.evidence_reference %}<dt>Document reference</dt><dd>{{ invoice.evidence_reference }}</dd>{% endif %}
           <dt>Invoice number</dt><dd>{{ invoice.invoice_number }}</dd>
           <dt>Invoice date</dt><dd>{{ invoice.invoice_date|date:"Y-m-d"|default:"—" }}</dd>
           <dt>Supplier</dt><dd>{{ invoice.supplier.name }}</dd>
@@ -211,6 +212,12 @@
             </div>
             <button class="btn" type="submit">Record payment</button>
           </form>
+          {% if demo_payment %}
+            <form method="post" action="{% url 'invoicing:action' invoice.public_id %}">
+              {% csrf_token %}
+              <button class="btn btn-ghost" name="action" value="demo_payment" type="submit">Simulate payment</button>
+            </form>
+          {% endif %}
         </div>
       </section>
     {% endif %}

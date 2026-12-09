@@ -6,6 +6,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from common.access import (
+    ROLE_STOCKROOM_LEAD,
+    has_role,
     can_approve_adjustment,
     can_approve_replenishment,
     can_record_issue,
@@ -20,7 +22,13 @@ from common.access import (
     can_view_stock_adjustment,
 )
 
+from apps.requisitions.models import Requisition
+from apps.requisitions.services import create_stockroom_urgency_request
+from apps.workflow.models import WorkflowTask
+
 from .forms import (
+    IssueDisputeForm,
+    MinimumStockForm,
     IssueRequestForm,
     ReplenishmentRequestForm,
     StockAdjustmentForm,
@@ -42,6 +50,8 @@ from .services import (
     decide_stock_adjustment,
     dispute_issue_request,
     issue_requested_stock,
+    request_missing_stock_review,
+    update_minimum_stock,
     resolve_issue_request,
 )
 
@@ -108,6 +118,7 @@ def inventory_home(request):
         request,
         "inventory/home.html",
         {
+            "show_minimum": has_role(request.user, ROLE_STOCKROOM_LEAD),
             "balances": balances.order_by("material__name")[:200],
             "movements": movements,
             "query": query,
@@ -128,14 +139,16 @@ def inventory_home(request):
 def stock_request(request):
     """SIC creates a replenishment request; only the Lead can approve it."""
 
-    if not can_request_replenishment(request.user):
+    is_lead = has_role(request.user, ROLE_STOCKROOM_LEAD)
+    if not is_lead and not can_request_replenishment(request.user):
         raise PermissionDenied("Stockroom replenishment access is required.")
     tenant = _tenant(request)
     if request.method == "POST":
         form = ReplenishmentRequestForm(request.POST, tenant=tenant)
         if form.is_valid():
             try:
-                replenishment = create_replenishment_request(
+                service = create_stockroom_urgency_request if is_lead else create_replenishment_request
+                replenishment = service(
                     actor=request.user,
                     material=form.cleaned_data["material"],
                     quantity=form.cleaned_data["quantity"],
@@ -146,27 +159,32 @@ def stock_request(request):
             else:
                 messages.success(
                     request,
-                    f"{replenishment.reference} submitted to the Stockroom Lead.",
+                    f"{replenishment.reference} submitted for review.",
                 )
                 return redirect("inventory:replenishment_list")
     else:
-        form = ReplenishmentRequestForm(tenant=tenant)
+        material_id = request.GET.get("material", "")
+        initial = {"material": material_id} if is_lead and material_id.isdecimal() else {}
+        form = ReplenishmentRequestForm(tenant=tenant, initial=initial)
     return render(
         request,
         "inventory/stock_request.html",
-        {"form": form, "is_replenishment": True},
+        {"form": form, "is_replenishment": True, "is_proposal": is_lead},
     )
 
 
 @login_required
 def replenishment_list(request):
     tenant = _tenant(request)
+    is_lead = has_role(request.user, ROLE_STOCKROOM_LEAD)
     if can_approve_replenishment(request.user):
         queryset = ReplenishmentRequest.objects.filter(tenant=tenant)
     elif can_request_replenishment(request.user):
         queryset = ReplenishmentRequest.objects.filter(
             tenant=tenant, requested_by=request.user
         )
+    elif is_lead:
+        queryset = ReplenishmentRequest.objects.none()
     else:
         raise PermissionDenied("Replenishment access is required.")
     queryset = queryset.select_related(
@@ -177,6 +195,10 @@ def replenishment_list(request):
         "inventory/replenishment_list.html",
         {
             "requests": queryset,
+            "is_lead": is_lead,
+            "proposals": Requisition.objects.filter(
+                tenant=tenant, requester=request.user, urgency_source=Requisition.UrgencySource.STOCKROOM_LEAD,
+            ) if is_lead else Requisition.objects.none(),
             "can_approve": can_approve_replenishment(request.user),
         },
     )
@@ -246,10 +268,16 @@ def issue_list(request):
         queryset = IssueRequest.objects.filter(
             tenant=tenant, requester=request.user
         )
-    elif can_record_issue(request.user) or can_resolve_issue_dispute(request.user):
+    elif can_record_issue(request.user):
         queryset = IssueRequest.objects.filter(tenant=tenant)
+    elif can_resolve_issue_dispute(request.user):
+        queryset = IssueRequest.objects.filter(
+            tenant=tenant, status__in=[IssueRequest.Status.DISPUTED, IssueRequest.Status.RESOLVED]
+        )
     else:
         raise PermissionDenied("Issue access is required.")
+    if request.GET.get("view") == "missing" and can_record_issue(request.user):
+        queryset = queryset.filter(replenishment_review_requested_at__isnull=False, status=IssueRequest.Status.DISPUTED)
     status = request.GET.get("status", "")
     if status in IssueRequest.Status.values:
         queryset = queryset.filter(status=status)
@@ -270,7 +298,7 @@ def issue_list(request):
 
 
 @login_required
-def issue_detail(request, public_id):
+def issue_detail(request, public_id, dispute_form=None):
     tenant = _tenant(request)
     issue = get_object_or_404(
         IssueRequest.objects.select_related(
@@ -281,11 +309,22 @@ def issue_detail(request, public_id):
     )
     if not can_view_issue_request(request.user, issue):
         raise PermissionDenied("Issue access is required.")
+    referral_note = ""
+    if issue.replenishment_review_requested_at and (
+        can_record_issue(request.user) or can_resolve_issue_dispute(request.user)
+    ):
+        payload = WorkflowTask.objects.filter(
+            tenant=tenant, task_type="issue_replenishment_review", entity_type="issue_request",
+            entity_id=str(issue.pk),
+        ).values_list("payload", flat=True).first()
+        referral_note = (payload or {}).get("note", "")
     return render(
         request,
         "inventory/issue_detail.html",
         {
             "issue": issue,
+            "dispute_form": dispute_form or IssueDisputeForm(),
+            "referral_note": referral_note,
             "can_open_requisition": can_view_requisition(request.user, issue.requisition),
             "can_issue_stock": can_record_issue(request.user)
             and issue.status == IssueRequest.Status.PENDING,
@@ -331,9 +370,14 @@ def issue_action(request, public_id):
                 actor=request.user, issue_request=issue, note=note
             )
         elif action == "dispute":
-            dispute_issue_request(
-                actor=request.user, issue_request=issue, note=note
-            )
+            if not can_request_issue(request.user) or issue.requester_id != request.user.pk:
+                raise PermissionDenied
+            form = IssueDisputeForm(request.POST)
+            if not form.is_valid():
+                return issue_detail(request, public_id, dispute_form=form)
+            dispute_issue_request(actor=request.user, issue_request=issue, **form.cleaned_data)
+        elif action == "request_replenishment_review":
+            request_missing_stock_review(actor=request.user, issue_request=issue, note=note)
         elif action == "resolve":
             resolve_issue_request(
                 actor=request.user, issue_request=issue, note=note
@@ -426,3 +470,22 @@ def adjustment_action(request, public_id):
             request, f"{adjustment.reference}: decision recorded."
         )
     return redirect("inventory:adjustment_list")
+
+
+@login_required
+def minimum_stock(request, public_id):
+    if not has_role(request.user, ROLE_STOCKROOM_LEAD):
+        raise PermissionDenied
+    balance = get_object_or_404(
+        StockBalance.objects.select_related("material", "warehouse"),
+        public_id=public_id, tenant=_tenant(request),
+    )
+    form = MinimumStockForm(
+        request.POST if request.method == "POST" else None,
+        initial={"minimum_stock": balance.minimum_stock},
+    )
+    if request.method == "POST" and form.is_valid():
+        update_minimum_stock(actor=request.user, balance=balance, minimum_stock=form.cleaned_data["minimum_stock"])
+        messages.success(request, "Minimum stock updated.")
+        return redirect("inventory:home")
+    return render(request, "inventory/minimum_stock.html", {"balance": balance, "form": form})

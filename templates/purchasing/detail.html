@@ -49,6 +49,7 @@
         <dl class="kv">
           <dt>Selected supplier</dt><dd>{{ po.supplier.name }}</dd>
           <dt>Quotation reference</dt><dd>{{ po.award.quotation.reference }}</dd>
+          {% if po.award.quotation.evidence_reference %}<dt>Quote evidence</dt><dd>{{ po.award.quotation.evidence_reference }}</dd>{% endif %}
           <dt>Recommendation rationale</dt><dd>{{ po.award.rationale|default:"?"|linebreaksbr }}</dd>
         </dl>
       </div>
@@ -112,6 +113,26 @@
       </div>
     </section>
 
+    {% if can_manage_sourcing and po.status == 'returned' %}
+      <section class="panel mt">
+        <div class="panel-head"><h2>Revise supplier quotation</h2></div>
+        <div class="panel-body">
+          {% if demo_quote %}
+            <h3>Simulated supplier response</h3>
+            {% if demo_quote.payload.supplier_note %}
+              <p>{{ demo_quote.payload.supplier_note }}</p>
+              <p class="hint">{{ demo_quote.payload.source }}</p>
+            {% else %}<p class="hint">Supplier demo preview is queued.</p>{% endif %}
+          {% endif %}
+          <p>Open a new RFQ cycle for the requisition. The revised order will go through both reviews.</p>
+          {% if po.requisition.status == 'approved' %}
+            <a class="btn btn-primary" href="{% url 'sourcing:rfq_create' %}?requisition={{ po.requisition.public_id }}">Start revised RFQ</a>
+          {% else %}
+            <a class="btn btn-ghost" href="{% url 'sourcing:home' %}#rfqs">View RFQs</a>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
     {% if can_approve or can_send or can_acknowledge %}
     <section class="panel mt">
       <div class="panel-head"><h2>Actions</h2></div>
@@ -121,10 +142,11 @@
             {% csrf_token %}
             <div class="field">
               <label for="note">Decision note</label>
-              <textarea class="input" id="note" name="note" rows="3" placeholder="Required for rejection" data-ai-writing="Purchase order decision note"></textarea>
+              <textarea class="input" id="note" name="note" rows="3" placeholder="Required for return or rejection" data-ai-writing="Purchase order decision note"></textarea>
             </div>
             <div class="button-row">
               <button class="btn" name="action" value="approve" type="submit">{% if can_review_po %}Endorse{% else %}Approve{% endif %}</button>
+              <button class="btn btn-ghost" name="action" value="return" type="submit">Return</button>
               <button class="btn btn-danger" name="action" value="reject" type="submit">Reject</button>
             </div>
           </form>

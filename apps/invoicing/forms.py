@@ -29,6 +29,7 @@ class InvoiceForm(forms.ModelForm):
             "currency",
             "amount",
             "quantity_invoiced",
+            "evidence_reference",
             "remarks",
         ]
         widgets = {

@@ -25,6 +25,10 @@
               <div class="radio-row">{{ form.urgency }}</div>
               {% if form.urgency.errors %}<div class="err">{{ form.urgency.errors }}</div>{% endif %}
             </div>
+            <div class="field">
+              <label for="{{ form.evidence_reference.id_for_label }}">Supporting evidence reference</label>
+              {{ form.evidence_reference }}{{ form.evidence_reference.errors }}
+            </div>
             <div class="field role-field" data-justification-field{% if form.urgency.value != "yes" %} hidden{% endif %}>
               <div class="field-head">
                 <label for="{{ form.justification.id_for_label }}">Justification</label>

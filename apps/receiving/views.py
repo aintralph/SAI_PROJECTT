@@ -6,6 +6,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from apps.integrations.supplier_demo import EXPECTED_DELIVERY, demo_events
 from apps.inventory.models import Warehouse
 from apps.purchasing.models import PurchaseOrder
 from common.access import (
@@ -58,9 +59,20 @@ def receiving_home(request):
     _require_receiving(request.user)
     tenant = _tenant(request)
     awaiting = PurchaseOrder.objects.filter(
-        tenant=tenant,
-        status__in=PurchaseOrder.RECEIVING_STATUSES,
+        tenant=tenant, status__in=PurchaseOrder.RECEIVING_STATUSES,
     ).select_related("supplier", "requisition")
+    demo_orders = []
+    if can_record_delivery(request.user):
+        events = demo_events(tenant, EXPECTED_DELIVERY)
+        event_map = {int(event.aggregate_id): event for event in events}
+        demo_orders = PurchaseOrder.objects.filter(
+            tenant=tenant, pk__in=event_map, status=PurchaseOrder.Status.APPROVED,
+        ).exclude(deliveries__status=Delivery.Status.PENDING_INSPECTION).select_related("supplier", "award__quotation").prefetch_related("award__quotation__lines")
+        for order in demo_orders:
+            order.demo_warranties = list(dict.fromkeys(
+                line.warranty for line in order.award.quotation.lines.all() if line.warranty
+            ))
+            order.demo_note = event_map[order.pk].payload.get("supplier_note", "")
     deliveries = Delivery.objects.filter(tenant=tenant).select_related(
         "purchase_order", "supplier", "warehouse"
     )[:100]
@@ -72,6 +84,7 @@ def receiving_home(request):
         "receiving/home.html",
         {
             "awaiting": awaiting,
+            "demo_orders": demo_orders,
             "deliveries": deliveries,
             "pending_inspection": pending,
             "can_record_delivery": can_record_delivery(request.user),
@@ -157,6 +170,7 @@ def delivery_create(request, public_id):
                 warehouse=warehouse,
                 lines_data=lines_data,
                 notes=request.POST.get("notes", "").strip(),
+                evidence_reference=request.POST.get("evidence_reference", "").strip()[:255],
             )
         except ValidationError as exc:
             messages.error(request, "; ".join(exc.messages))

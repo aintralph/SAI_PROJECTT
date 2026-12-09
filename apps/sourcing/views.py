@@ -6,13 +6,15 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Case, DecimalField, F, IntegerField, Sum, Value, When
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from apps.catalog.models import Supplier
 from apps.inventory.models import StockBalance
+from apps.integrations.models import OutboxEvent
+from apps.integrations.supplier_demo import REVISED_QUOTE, demo_enabled, demo_events
 from apps.purchasing.models import PurchaseOrder
 from apps.requisitions.models import Requisition
 from common.access import can_manage_sourcing, can_view_sourcing
@@ -21,7 +23,7 @@ from common.ai import AIProviderError
 from .forms import QuotationForm, QuotationLineForm, RFQForm, eligible_rfq_requisitions
 from .models import Quotation, RFQ
 from .notes_ai import draft_supplier_instructions
-from .services import award_quotation, create_rfq, record_quotation
+from .services import award_quotation, create_rfq, record_quotation, record_rfq_outreach
 
 
 def _tenant(request):
@@ -153,6 +155,7 @@ def rfq_create(request):
                 actor=request.user,
                 requisition=form.cleaned_data["requisition"],
                 due_at=form.cleaned_data.get("due_at"),
+                comparison_criteria=form.cleaned_data.get("comparison_criteria", ""),
                 notes=form.cleaned_data.get("notes") or "",
             )
         except ValidationError as exc:
@@ -298,12 +301,12 @@ def rfq_detail(request, public_id):
             {
                 "quotation": quotation,
                 "lead_time": max(
-                    (line.lead_time_days for line in lines), default=0
+                    (line.lead_time_days for line in lines if line.lead_time_days is not None),
+                    default=None,
                 ),
                 "warranty": next(
                     (line.warranty for line in lines if line.warranty), "—"
                 ),
-                "compliant": all(line.is_compliant for line in lines),
             }
         )
     requisition_lines = list(rfq.requisition.lines.all())
@@ -357,6 +360,40 @@ def rfq_detail(request, public_id):
 
 
 @login_required
+def supplier_brief(request, public_id):
+    _require_sourcing_manage(request.user)
+    rfq = get_object_or_404(RFQ, public_id=public_id, tenant=_tenant(request))
+    lines = [f"Request for quotation {rfq.reference}"]
+    if rfq.due_at:
+        lines.append(f"Quotation due: {rfq.due_at:%Y-%m-%d}")
+    lines.append("")
+    for line in rfq.requisition.lines.select_related("material"):
+        quantity = format(line.quantity.normalize(), "f")
+        lines.append(f"{line.line_no}. {line.display_description} | {quantity} {line.unit}")
+        if line.specification:
+            lines.append(line.specification)
+    if rfq.notes:
+        lines.extend(["", "Supplier instructions", rfq.notes])
+    response = HttpResponse("\n".join(lines), content_type="text/plain; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{rfq.reference}-supplier-brief.txt"'
+    return response
+
+
+@login_required
+@require_POST
+def record_outreach(request, public_id):
+    _require_sourcing_manage(request.user)
+    rfq = get_object_or_404(RFQ, public_id=public_id, tenant=_tenant(request))
+    try:
+        record_rfq_outreach(actor=request.user, rfq=rfq, reference=request.POST.get("reference", ""))
+    except ValidationError as exc:
+        messages.error(request, "; ".join(exc.messages))
+    else:
+        messages.success(request, "Supplier outreach reference recorded.")
+    return redirect(rfq)
+
+
+@login_required
 def quotation_create(request, public_id):
     _require_sourcing_manage(request.user)
     tenant = _tenant(request)
@@ -371,9 +408,43 @@ def quotation_create(request, public_id):
         messages.error(request, "This RFQ is not accepting quotations.")
         return redirect(rfq)
     data = request.POST if request.method == "POST" else None
-    form = QuotationForm(data, tenant=tenant)
+    demo_packet = None
+    demo_po = None
+    initial = {}
+    previous_lines = {}
+    if demo_enabled(tenant):
+        demo_po = PurchaseOrder.objects.filter(
+            tenant=tenant, requisition=rfq.requisition, status=PurchaseOrder.Status.RETURNED,
+        ).select_related("award__quotation").order_by("-updated_at").first()
+        if demo_po:
+            demo_packet = demo_events(tenant, REVISED_QUOTE).filter(
+                status=OutboxEvent.Status.PUBLISHED, aggregate_id=str(demo_po.pk),
+            ).first()
+    if request.GET.get("demo") == "1":
+        if not demo_packet:
+            raise PermissionDenied("A supplier demo revision is unavailable.")
+        quotation = demo_po.award.quotation
+        initial = {
+            "supplier": quotation.supplier_id, "reference": f"SIM-REV-{rfq.reference}",
+            "currency": quotation.currency,
+            "notes": demo_packet.payload.get("supplier_note", ""),
+            "evidence_reference": f"Demo supplier packet {demo_packet.public_id}",
+        }
+        previous_lines = {
+            line.requisition_line_id: {
+                "unit_price": line.unit_price, "lead_time_days": line.lead_time_days,
+                "warranty": line.warranty,
+                **demo_packet.payload.get("updates", {}),
+            } for line in quotation.lines.all()
+        }
+    form = QuotationForm(data, tenant=tenant, initial=initial)
+    if initial:
+        for name in ("supplier", "reference", "evidence_reference"):
+            form.fields[name].disabled = True
     rows = [
-        {"line": line, "form": QuotationLineForm(data, prefix=str(line.pk))}
+        {"line": line, "form": QuotationLineForm(
+            data, prefix=str(line.pk), initial=previous_lines.get(line.pk)
+        )}
         for line in rfq.requisition.lines.all()
     ]
     if data is not None:
@@ -389,6 +460,7 @@ def quotation_create(request, public_id):
                     reference=form.cleaned_data["reference"],
                     currency=form.cleaned_data.get("currency") or "PHP",
                     valid_until=form.cleaned_data.get("valid_until"),
+                    evidence_reference=form.cleaned_data.get("evidence_reference", ""),
                     notes=form.cleaned_data.get("notes") or "",
                     line_data={
                         row["line"].pk: row["form"].cleaned_data for row in rows
@@ -402,7 +474,7 @@ def quotation_create(request, public_id):
     return render(
         request,
         "sourcing/quotation_form.html",
-        {"rfq": rfq, "form": form, "quotation_rows": rows},
+        {"rfq": rfq, "form": form, "quotation_rows": rows, "demo_packet": demo_packet, "demo_revision": bool(initial)},
     )
 
 

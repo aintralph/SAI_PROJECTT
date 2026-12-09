@@ -9,6 +9,11 @@
     <p><a class="quotation-link mono" href="{{ rfq.get_absolute_url }}">{{ rfq.reference }}</a> · {{ rfq.requisition.reference }}</p>
   </div>
 </div>
+{% if demo_revision %}
+  <div class="alert alert-info">Simulated revised quotation. Review the proposed supplier terms and previous line values before recording this demo offer.</div>
+{% elif demo_packet %}
+  <p><a class="btn btn-ghost" href="?demo=1">Load simulated supplier revision</a></p>
+{% endif %}
 <form method="post" id="quotation-form" class="stack" data-ai-context-rfq="{{ rfq.reference }}"
       data-ai-context-requisition="{{ rfq.requisition.reference }}">
   {% csrf_token %}
@@ -20,6 +25,9 @@
         {% include "sourcing/partials/quotation_field.html" with field=form.supplier searchable=True only %}
         {% include "sourcing/partials/quotation_field.html" with field=form.reference only %}
         {% include "sourcing/partials/quotation_field.html" with field=form.currency only %}
+      </div>
+      <div class="form-grid mt">
+        {% include "sourcing/partials/quotation_field.html" with field=form.evidence_reference only %}
       </div>
       <details class="quotation-details"{% if form.valid_until.value or form.notes.value or form.valid_until.errors or form.notes.errors %} open{% endif %}>
         <summary>Validity and quote notes</summary>

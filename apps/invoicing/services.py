@@ -36,6 +36,7 @@ def log_invoice(
     currency="PHP",
     delivery=None,
     remarks="",
+    evidence_reference="",
 ):
     _require(actor, can_manage_invoice, "Invoice Intake access is required.")
     profile = getattr(actor, "profile", None)
@@ -60,20 +61,25 @@ def log_invoice(
     if quantity_invoiced < 0:
         raise ValidationError("The invoiced quantity cannot be negative.")
 
-    invoice = Invoice.objects.create(
+    invoice, created = Invoice.objects.get_or_create(
         tenant=profile.tenant,
         invoice_number=invoice_number.strip(),
         supplier=purchase_order.supplier,
-        purchase_order=purchase_order,
-        delivery=delivery,
-        invoice_date=invoice_date,
-        currency=currency or purchase_order.currency,
-        amount=amount,
-        quantity_invoiced=quantity_invoiced,
-        remarks=remarks,
-        logged_by=actor,
-        status=Invoice.Status.LOGGED,
+        defaults=dict(
+            purchase_order=purchase_order,
+            delivery=delivery,
+            invoice_date=invoice_date,
+            currency=currency or purchase_order.currency,
+            amount=amount,
+            quantity_invoiced=quantity_invoiced,
+            remarks=remarks,
+            evidence_reference=evidence_reference,
+            logged_by=actor,
+            status=Invoice.Status.LOGGED,
+        ),
     )
+    if not created:
+        raise ValidationError("This supplier invoice is already logged.")
     create_task(
         tenant=profile.tenant,
         entity_type="invoice",

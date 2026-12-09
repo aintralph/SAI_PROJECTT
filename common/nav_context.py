@@ -2,6 +2,7 @@
 
 from django.urls import reverse
 
+from apps.integrations.supplier_demo import demo_enabled
 from common import access
 from common.roles import ROLE_DEFINITIONS
 
@@ -14,7 +15,7 @@ ROLE_TABS = {
     access.ROLE_SITE_LEAD: ("PO endorsements",),
     access.ROLE_STRATEGIC_LEAD: ("PO approvals",),
     access.ROLE_STOCKROOM: ("Receiving", "Stock issues", "Inventory"),
-    access.ROLE_STOCKROOM_LEAD: ("Stock balances",),
+    access.ROLE_STOCKROOM_LEAD: ("Stock balances", "Replenishment", "Stock issues"),
     access.ROLE_INVOICE_INTAKE: ("Invoice intake",),
     access.ROLE_FINANCE: ("Invoice review",),
 }
@@ -24,7 +25,8 @@ ROLE_LABELS = dict(ROLE_DEFINITIONS)
 TAB_LINKS = {
     "Dashboard": ("dashboard:home", "dashboard", "blue", ("dashboard",)),
     "My tasks": ("workflow:tasks", "tasks", "amber", ("workflow",)),
-    "Audit trail": ("audit:list", "audit", "cyan", ("audit",)),
+    "Audit trail": ("audit:list", "audit", "cyan", ()),
+    "History": ("audit:history", "audit", "blue", ()),
     "Administration": ("admin:index", "admin", "purple", ("admin",)),
     "My requisitions": ("requisitions:list", "request", "orange", ("requisitions",)),
     "Requisitions": ("requisitions:list", "request", "orange", ("requisitions",)),
@@ -35,10 +37,11 @@ TAB_LINKS = {
     "Receiving": ("receiving:home", "receiving", "cyan", ("receiving",)),
     "Stock availability": ("inventory:home", "stock", "green", ()),
     "Inventory": ("inventory:home", "stock", "green", ()),
-    "Stock balances": ("inventory:home", "stock", "green", ()),
+    "Stock balances": ("inventory:home", "stock", "green", ("inventory:minimum_stock",)),
     "My stock issues": ("inventory:issue_list", "issue", "orange", ("inventory:issue_create", "inventory:issue_detail")),
     "Stock issues": ("inventory:issue_list", "issue", "orange", ("inventory:issue_detail",)),
-    "Stockroom approvals": ("inventory:replenishment_list", "approved", "amber", ("inventory:adjustment_list",)),
+    "Replenishment": ("inventory:replenishment_list", "approved", "amber", ("inventory:stock_request",)),
+    "Stock adjustments": ("inventory:adjustment_list", "approved", "amber", ()),
     "Invoice intake": ("invoicing:home", "invoice", "purple", ("invoicing",)),
     "Invoice review": ("invoicing:home", "invoice", "purple", ("invoicing",)),
 }
@@ -48,18 +51,17 @@ def navigation(request, role):
     if not role:
         return []
     tabs = ROLE_TABS[role]
-    has_tasks = role not in {access.ROLE_ADMIN, access.ROLE_STOCKROOM_LEAD}
+    has_tasks = role != access.ROLE_ADMIN
     if role == access.ROLE_ADMIN and not access.is_admin_user(request.user):
         tabs = ("Audit trail",)
     if role == access.ROLE_REQUESTOR and access.can_view_own_deliveries(request.user):
         tabs += ("My deliveries",)
-    if role == access.ROLE_STOCKROOM_LEAD and access.can_approve_replenishment(request.user):
-        tabs += ("Stock issues", "Stockroom approvals")
-        has_tasks = True
+    if role == access.ROLE_STOCKROOM_LEAD and access.can_approve_adjustment(request.user):
+        tabs += ("Stock adjustments",)
     labels = ("Dashboard", "My tasks", *tabs) if has_tasks else ("Dashboard", *tabs)
     match = request.resolver_match
     links = []
-    for label in labels:
+    for label in (*labels, "History"):
         route, icon, tone, related = TAB_LINKS[label]
         active = match and (match.view_name == route or match.view_name in related or match.namespace in related)
         links.append({"label": label, "url": reverse(route), "icon": icon, "tone": tone, "active": active})
@@ -73,6 +75,7 @@ def nav_access(request):
     role = access.primary_role(user)
     return {
         "primary_role": role,
+        "demo_workspace": bool(role and demo_enabled(user.profile.tenant)),
         "role_label": ROLE_LABELS.get(role, "Access unassigned"),
         "navigation": navigation(request, role),
         "is_procurement_workspace": role == access.ROLE_PROCUREMENT,

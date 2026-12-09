@@ -1,0 +1,17 @@
+<div class="table-scroll">
+  <table>
+    <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Reference</th>{% if show_actor %}<th scope="col">Actor</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for event in events %}
+      <tr>
+        <td>{{ event.created_at|date:"Y-m-d H:i" }}</td>
+        <td>{{ event.summary|default:event.action }}</td>
+        <td>{{ event.entity_id }}</td>
+        {% if show_actor %}<td>{{ event.actor.get_full_name|default:event.actor.get_username|default:"System" }}</td>{% endif %}
+      </tr>
+    {% empty %}
+      <tr><td colspan="{% if show_actor %}4{% else %}3{% endif %}"><div class="empty"><h3>No actions recorded yet</h3></div></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>

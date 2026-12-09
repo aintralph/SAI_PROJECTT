@@ -4,6 +4,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from apps.integrations.supplier_demo import REVISED_QUOTE, demo_events
 from apps.receiving.models import Delivery
 from common.access import (
     ROLE_SITE_LEAD,
@@ -24,6 +25,7 @@ from .services import (
     acknowledge_po,
     approve_po,
     reject_po,
+    return_po,
     send_po,
 )
 
@@ -117,6 +119,7 @@ def po_detail(request, public_id):
     if not can_view_purchase_order(request.user, po):
         raise PermissionDenied("Purchase order access is required.")
     deliveries = po.deliveries.select_related("warehouse").order_by("-received_at")
+    demo_quote = demo_events(tenant, REVISED_QUOTE).filter(aggregate_id=str(po.pk)).first() if can_manage_po(request.user) else None
     if not can_view_receiving(request.user):
         deliveries = deliveries.filter(status__in=Delivery.ACCEPTED_STATUSES)
     return render(
@@ -124,6 +127,7 @@ def po_detail(request, public_id):
         "purchasing/detail.html",
         {
             "po": po,
+            "demo_quote": demo_quote,
             "can_open_requisition": can_view_requisition(request.user, po.requisition),
             "can_approve": can_approve_po(request.user, po),
             "can_review_po": can_approve_po(request.user, po)
@@ -159,6 +163,8 @@ def po_action(request, public_id):
     try:
         if action == "approve":
             approve_po(actor=request.user, purchase_order=po, note=note)
+        elif action == "return":
+            return_po(actor=request.user, purchase_order=po, note=note)
         elif action == "reject":
             reject_po(actor=request.user, purchase_order=po, note=note)
         elif action == "send":

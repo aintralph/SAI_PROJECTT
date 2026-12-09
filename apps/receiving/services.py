@@ -7,6 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.audit.services import record_event
+from apps.integrations.supplier_demo import INVOICE_DRAFT, queue_supplier_demo
 from apps.inventory.models import StockMovement
 from apps.inventory.services import post_movement
 from common.access import (
@@ -43,7 +44,7 @@ def _decimal(value, label):
 
 
 @transaction.atomic
-def record_delivery(*, actor, purchase_order, warehouse, lines_data, notes=""):
+def record_delivery(*, actor, purchase_order, warehouse, lines_data, notes="", evidence_reference=""):
     """SIC records the physical delivery. Stock is not available yet."""
 
     require_receiving(actor)
@@ -69,6 +70,7 @@ def record_delivery(*, actor, purchase_order, warehouse, lines_data, notes=""):
         status=Delivery.Status.PENDING_INSPECTION,
         received_at=timezone.now(),
         notes=notes,
+        evidence_reference=evidence_reference,
         created_by=actor,
     )
     created = 0
@@ -197,6 +199,11 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
         update_fields=["status", "inspected_at", "notes", "updated_at"]
     )
 
+    if any_accepted:
+        queue_supplier_demo(
+            delivery.tenant, INVOICE_DRAFT, delivery, aggregate="delivery",
+            data={"order": po.reference, "receipt": delivery.reference},
+        )
     po.refresh_from_db()
     remaining = any(
         line.received_quantity < line.quantity for line in po.lines.all()

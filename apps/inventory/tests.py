@@ -307,6 +307,37 @@ class InventoryFlowTests(TestCase):
         self.assertEqual(requisition.status, "submitted")
         self.assertEqual(requisition.urgency_source, "stockroom_lead")
 
+    @override_settings(SAI_STOCKROOM_APPROVAL_TENANTS=())
+    def test_dispute_referral_and_minimum_levels_do_not_change_stock(self):
+        self._stock("8")
+        issue = create_issue_request(actor=self.requestor, material=self.material, quantity=Decimal("1"))
+        issue = issue_requested_stock(actor=self.store, issue_request=issue, warehouse=self.warehouse)
+        action = reverse("inventory:issue_action", args=[issue.public_id])
+        self.client.login(username="requestor", password="test-pass")
+        self.assertContains(
+            self.client.post(action, {"action": "dispute", "reason": "missing"}),
+            "This field is required.",
+        )
+        self.client.post(action, {
+            "action": "dispute", "reason": "missing", "evidence": "Count sheet REF-123",
+        })
+        issue.refresh_from_db()
+        self.assertEqual(issue.status, IssueRequest.Status.DISPUTED)
+        self.assertEqual(issue.dispute_evidence, "Count sheet REF-123")
+        balance = StockBalance.objects.get(warehouse=self.warehouse, material=self.material)
+        self.client.login(username="stockroomlead", password="test-pass")
+        self.client.post(
+            reverse("inventory:minimum_stock", args=[balance.public_id]), {"minimum_stock": "10"},
+        )
+        self.client.post(action, {"action": "request_replenishment_review", "note": "Check missing unit"})
+        balance.refresh_from_db()
+        self.assertTrue(balance.below_minimum)
+        self.assertEqual(balance.quantity_on_hand, Decimal("7"))
+        self.client.login(username="store", password="test-pass")
+        self.assertContains(
+            self.client.get(reverse("inventory:issue_list"), {"view": "missing"}), issue.reference,
+        )
+
     def test_stockroom_cannot_create_direct_purchasing_request(self):
         with self.assertRaises(ValidationError):
             create_replenishment_request(

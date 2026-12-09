@@ -146,7 +146,7 @@ ROLE_CAPABILITIES = {
             CAP_REQUEST_REPLENISHMENT,
         }
     ),
-    ROLE_STOCKROOM_LEAD: frozenset({CAP_VIEW_INVENTORY}),
+    ROLE_STOCKROOM_LEAD: frozenset({CAP_VIEW_INVENTORY, CAP_RESOLVE_ISSUE, CAP_VIEW_OWN_REQUISITIONS}),
     ROLE_INVOICE_INTAKE: frozenset(
         {
             CAP_VIEW_INVOICING,
@@ -450,7 +450,6 @@ def can_manage_inventory(user) -> bool:
         CAP_MANAGE_INVENTORY,
         CAP_RECORD_ISSUE,
         CAP_APPROVE_ADJUSTMENT,
-        CAP_RESOLVE_ISSUE,
         CAP_APPROVE_REPLENISHMENT,
     )
 
@@ -498,10 +497,11 @@ def can_view_issue_request(user, issue_request) -> bool:
     if (
         CAP_VIEW_OPERATIONS in caps
         or CAP_RECORD_ISSUE in caps
-        or CAP_RESOLVE_ISSUE in caps
         or CAP_APPROVE_ADJUSTMENT in caps
     ):
         return True
+    if CAP_RESOLVE_ISSUE in caps:
+        return issue_request.status in {issue_request.Status.DISPUTED, issue_request.Status.RESOLVED}
     return (
         CAP_REQUEST_ISSUE in caps
         and issue_request.requester_id == getattr(user, "id", None)

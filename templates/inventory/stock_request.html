@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{% if is_replenishment %}New replenishment request{% else %}Stock request{% endif %}</h1>
+    <h1>{% if is_proposal %}New replenishment proposal{% elif is_replenishment %}New replenishment request{% else %}Stock request{% endif %}</h1>
     <p>Submit this to the Stockroom Lead. Only the Lead can approve it and route a requisition to Purchasing.</p>
   </div>
 </div>
