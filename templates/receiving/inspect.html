@@ -5,26 +5,62 @@
 <div class="page-head">
   <div><h1>Inspect delivery</h1><p>{{ delivery.reference }} · {{ delivery.purchase_order.reference }} · {{ delivery.supplier.name }}</p></div>
 </div>
-<form method="post" class="stack" data-ai-context-delivery="{{ delivery.reference }}"
-      data-ai-context-purchase-order="{{ delivery.purchase_order.reference }}"
-      data-ai-context-supplier="{{ delivery.supplier.name }}" data-ai-context-warehouse="{{ delivery.warehouse.name }}">
+<form method="post" class="stack" data-ai-inspection
+      data-ai-writing-url="{% url 'receiving:inspection_notes_draft' delivery.public_id %}">
   {% csrf_token %}
   <section class="panel">
     <div class="panel-head"><h2>Inspection</h2><span class="count">Accepted stock will be posted after this step</span></div>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Item</th><th>Received</th><th>Accepted</th><th>Rejected</th><th>Rejection reason</th><th>Notes</th></tr></thead>
+        <thead><tr><th scope="col">Item</th><th scope="col">Received</th><th scope="col">Accepted</th><th scope="col">Rejected</th></tr></thead>
         <tbody>
-          {% for line in lines %}
-            <tr data-ai-context-material="{{ line.purchase_order_line.description }}"
-                data-ai-context-quantity="{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }} received">
+          {% for row in rows %}
+            {% with line=row.line entry=row.entry %}
+            {% with received=line.quantity_received|clean_number %}
+            <tr data-inspection-line="{{ line.id }}">
               <td>{{ line.purchase_order_line.description }}<br><span class="muted">{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }} received</span></td>
               <td>{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }}</td>
-              <td><input class="input" type="number" step="0.0001" min="0" name="accepted_{{ line.id }}" value="{{ line.quantity_received|clean_number }}"></td>
-              <td><input class="input" type="number" step="0.0001" min="0" name="rejected_{{ line.id }}" value="0"></td>
-              <td><input class="input" type="text" name="reason_{{ line.id }}" placeholder="If rejected" data-ai-writing="Inspection rejection reason"></td>
-              <td><input class="input" type="text" name="notes_{{ line.id }}" placeholder="Optional" data-ai-writing="Inspection line notes"></td>
+              <td>
+                <input class="input" type="number" step="{% if line.whole_inspection_units %}1{% else %}0.0001{% endif %}"
+                       min="0" max="{{ received }}" name="accepted_{{ line.id }}" data-accepted-quantity
+                       value="{% if entry %}{{ entry.accepted }}{% else %}{{ received }}{% endif %}"
+                       aria-label="Accepted quantity for {{ line.purchase_order_line.description }}"
+                       aria-describedby="inspection-quantity-error-{{ line.id }}">
+              </td>
+              <td>
+                <input class="input" type="number" step="{% if line.whole_inspection_units %}1{% else %}0.0001{% endif %}"
+                       min="0" max="{{ received }}" name="rejected_{{ line.id }}"
+                       value="{{ entry.rejected|default:'0' }}" aria-controls="rejection-{{ line.id }}"
+                       aria-label="Rejected quantity for {{ line.purchase_order_line.description }}"
+                       aria-describedby="inspection-quantity-error-{{ line.id }}"
+                       data-rejected-quantity>
+                <p class="err" id="inspection-quantity-error-{{ line.id }}" role="status" data-inspection-quantity-error hidden>
+                  Accepted plus rejected cannot exceed {{ received }} {{ line.purchase_order_line.unit }} received.
+                </p>
+              </td>
             </tr>
+            <tr id="rejection-{{ line.id }}"{% if not entry.show_rejection %} hidden{% endif %}
+                data-inspection-rejection="{{ line.id }}">
+              <td colspan="4">
+                <fieldset class="inspection-rejection"{% if not entry.show_rejection %} disabled{% endif %}>
+                  <legend>Rejection details</legend>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="reason-{{ line.id }}">Rejection reason</label>
+                      <input class="input" type="text" id="reason-{{ line.id }}" name="reason_{{ line.id }}"
+                             value="{{ entry.reason|default:'' }}" data-ai-writing="Inspection rejection reason">
+                    </div>
+                    <div class="field">
+                      <label for="notes-{{ line.id }}">Notes</label>
+                      <input class="input" type="text" id="notes-{{ line.id }}" name="notes_{{ line.id }}"
+                             value="{{ entry.notes|default:'' }}" data-ai-writing="Inspection rejection notes">
+                    </div>
+                  </div>
+                </fieldset>
+              </td>
+            </tr>
+            {% endwith %}
+            {% endwith %}
           {% endfor %}
         </tbody>
       </table>
@@ -33,7 +69,7 @@
   <section class="panel">
     <div class="panel-head"><h2>Inspection notes</h2></div>
     <div class="panel-body">
-      <textarea class="input" name="notes" rows="3" placeholder="Quantity, condition, specification, batch/expiry or PO conformity notes" data-ai-writing="Overall inspection notes"></textarea>
+      <textarea class="input" name="notes" rows="3" aria-label="Overall inspection notes" placeholder="Quantity, condition, specification, batch/expiry or PO conformity notes" data-ai-writing="Overall inspection notes">{{ notes }}</textarea>
     </div>
   </section>
   <div class="form-actions">
@@ -41,4 +77,35 @@
     <a class="btn btn-ghost" href="{{ delivery.get_absolute_url }}">Cancel</a>
   </div>
 </form>
+{% endblock %}
+
+{% block page_js %}
+<script>
+  (() => {
+    for (const row of document.querySelectorAll("[data-inspection-line]")) {
+      const accepted = row.querySelector("[data-accepted-quantity]");
+      const rejected = row.querySelector("[data-rejected-quantity]");
+      const error = row.querySelector("[data-inspection-quantity-error]");
+      const details = document.getElementById(rejected.getAttribute("aria-controls"));
+      const fields = details.querySelector("fieldset");
+      const update = () => {
+        const acceptedValue = accepted.valueAsNumber || 0;
+        const rejectedValue = rejected.valueAsNumber || 0;
+        const received = Number(accepted.max);
+        const total = Math.round(acceptedValue * 10000) + Math.round(rejectedValue * 10000);
+        const exceedsReceived = total > Math.round(received * 10000);
+        const showDetails = rejectedValue > 0;
+
+        error.hidden = !exceedsReceived;
+        rejected.setCustomValidity(exceedsReceived ? error.textContent.trim() : "");
+        details.hidden = !showDetails;
+        fields.disabled = !showDetails;
+      };
+      accepted.addEventListener("input", update);
+      rejected.addEventListener("input", update);
+      window.addEventListener("pageshow", update);
+      update();
+    }
+  })();
+</script>
 {% endblock %}

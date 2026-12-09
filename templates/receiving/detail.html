@@ -36,6 +36,14 @@
                   {% empty %}—{% endfor %}
                 </td>
               </tr>
+              {% if line.quantity_rejected > 0 and line.inspection.notes %}
+                <tr>
+                  <td colspan="7">
+                    <b>Rejection notes</b>
+                    <p>{{ line.inspection.notes|linebreaksbr }}</p>
+                  </td>
+                </tr>
+              {% endif %}
             {% endfor %}
           </tbody>
         </table>

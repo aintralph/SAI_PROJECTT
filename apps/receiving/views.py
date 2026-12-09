@@ -1,8 +1,10 @@
+import json
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -18,7 +20,9 @@ from common.access import (
     can_view_own_deliveries,
     can_view_receiving,
 )
+from common.writing_ai import writing_suggestion
 
+from .inspection_ai import INSPECTION_GUIDANCE, inspection_writing_context
 from .models import Delivery
 from .services import (
     acknowledge_delivery_end_user,
@@ -199,45 +203,69 @@ def delivery_create(request, public_id):
     )
 
 
-@login_required
-def delivery_inspect(request, public_id):
+def _inspection_delivery(request, public_id):
     _require_inspection(request.user)
-    tenant = _tenant(request)
-    delivery = get_object_or_404(
+    return get_object_or_404(
         Delivery.objects.select_related(
             "purchase_order", "supplier", "warehouse"
-        ).prefetch_related("lines__purchase_order_line__material"),
+        ).prefetch_related("lines__purchase_order_line__requisition_line"),
         public_id=public_id,
-        tenant=tenant,
+        tenant=_tenant(request),
     )
+
+
+@login_required
+@require_POST
+def inspection_notes_draft(request, public_id):
+    delivery = _inspection_delivery(request, public_id)
+    if delivery.status != Delivery.Status.PENDING_INSPECTION:
+        return JsonResponse({"error": "This inspection has already been posted."}, status=409)
+    try:
+        payload = json.loads(request.body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    try:
+        context = inspection_writing_context(delivery, payload.get("field"), payload.get("context"))
+    except ValidationError as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
+    return writing_suggestion(payload, form_context=context, guidance=INSPECTION_GUIDANCE)
+
+
+@login_required
+def delivery_inspect(request, public_id):
+    delivery = _inspection_delivery(request, public_id)
     if delivery.status != Delivery.Status.PENDING_INSPECTION:
         messages.error(request, "This delivery has already been inspected.")
         return redirect(delivery)
+    lines = list(delivery.lines.all())
+    lines_data = {}
+    notes = ""
     if request.method == "POST":
-        lines_data = {}
-        for line in delivery.lines.all():
+        notes = request.POST.get("notes", "").strip()
+        for line in lines:
+            accepted_input = request.POST.get(f"accepted_{line.id}", "0") or "0"
+            rejected_input = request.POST.get(f"rejected_{line.id}", "0") or "0"
             try:
-                accepted = Decimal(
-                    request.POST.get(f"accepted_{line.id}", "0") or "0"
-                )
-                rejected = Decimal(
-                    request.POST.get(f"rejected_{line.id}", "0") or "0"
-                )
+                rejected = Decimal(rejected_input)
             except InvalidOperation:
-                messages.error(request, "Enter valid quantities.")
-                return redirect(request.path)
+                show_rejection = False
+            else:
+                show_rejection = rejected.is_finite() and rejected > 0
             lines_data[line.id] = {
-                "accepted": accepted,
-                "rejected": rejected,
-                "reason": request.POST.get(f"reason_{line.id}", ""),
-                "notes": request.POST.get(f"notes_{line.id}", ""),
+                "accepted": accepted_input,
+                "rejected": rejected_input,
+                "show_rejection": show_rejection,
+                "reason": request.POST.get(f"reason_{line.id}", "") if show_rejection else "",
+                "notes": request.POST.get(f"notes_{line.id}", "") if show_rejection else "",
             }
         try:
             inspect_delivery(
                 actor=request.user,
                 delivery=delivery,
                 lines_data=lines_data,
-                notes=request.POST.get("notes", "").strip(),
+                notes=notes,
             )
         except ValidationError as exc:
             messages.error(request, "; ".join(exc.messages))
@@ -247,7 +275,11 @@ def delivery_inspect(request, public_id):
     return render(
         request,
         "receiving/inspect.html",
-        {"delivery": delivery, "lines": delivery.lines.all()},
+        {
+            "delivery": delivery,
+            "rows": [{"line": line, "entry": lines_data.get(line.id)} for line in lines],
+            "notes": notes,
+        },
     )
 
 

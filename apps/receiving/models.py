@@ -140,6 +140,14 @@ class DeliveryLine(models.Model):
     def __str__(self):
         return f"{self.delivery.reference} line {self.purchase_order_line_id}"
 
+    @property
+    def whole_inspection_units(self):
+        unit = self.purchase_order_line.unit.strip().casefold()
+        return (
+            unit in {"pc", "pcs", "piece", "pieces", "ea", "each"}
+            and self.quantity_received == self.quantity_received.to_integral_value()
+        )
+
 
 class Inspection(BaseModel):
     class Result(models.TextChoices):

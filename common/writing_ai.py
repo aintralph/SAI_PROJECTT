@@ -57,6 +57,10 @@ def assist_writing(request):
     if not isinstance(payload, dict):
         return JsonResponse({"error": "Invalid request."}, status=400)
 
+    return writing_suggestion(payload)
+
+
+def writing_suggestion(payload, *, form_context=None, guidance=""):
     current = payload.get("current", "")
     label = payload.get("field", "")
     max_length = payload.get("max_length")
@@ -70,20 +74,20 @@ def assist_writing(request):
     if current:
         source["existing_text"] = current
     context = payload.get("context")
-    if isinstance(context, dict):
-        known = {
+    if form_context is None and isinstance(context, dict):
+        form_context = {
             key: context[key].strip()[:200]
             for key in WRITING_CONTEXT_FIELDS
             if isinstance(context.get(key), str) and context[key].strip()
         }
-        if known:
-            source["form_context"] = known
+    if form_context:
+        source["form_context"] = form_context
     if max_length is not None:
         source["max_characters"] = max_length
 
     try:
         system = WRITING_REFINEMENT_SYSTEM if current else WRITING_SYSTEM
-        result, _ = complete_json(system, json.dumps(source, ensure_ascii=False))
+        result, _ = complete_json(system + guidance, json.dumps(source, ensure_ascii=False))
         text = result.get("text")
         if not isinstance(text, str) or not text.strip():
             raise AIProviderError("The AI response did not include text.")

@@ -38,6 +38,8 @@ def _decimal(value, label):
         number = Decimal(str(value or "0"))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValidationError(f"Enter a valid quantity for {label}.") from exc
+    if not number.is_finite():
+        raise ValidationError(f"Enter a valid quantity for {label}.")
     if number < 0:
         raise ValidationError(f"{label} cannot be negative.")
     return number
@@ -106,6 +108,28 @@ def record_delivery(*, actor, purchase_order, warehouse, lines_data, notes="", e
     return delivery
 
 
+def inspection_quantities(line, data):
+    accepted = _decimal(
+        data.get("accepted", line.quantity_received),
+        f"delivery line {line.id} accepted",
+    )
+    if accepted > line.quantity_received:
+        raise ValidationError("Accepted plus rejected exceeds the received quantity.")
+    rejected = _decimal(
+        data.get("rejected", line.quantity_received - accepted),
+        f"delivery line {line.id} rejected",
+    )
+    if rejected > line.quantity_received or accepted + rejected > line.quantity_received:
+        raise ValidationError("Accepted plus rejected exceeds the received quantity.")
+    if line.whole_inspection_units and any(
+        value != value.to_integral_value() for value in (accepted, rejected)
+    ):
+        raise ValidationError("Use whole numbers for accepted and rejected piece quantities.")
+    if any(value != value.quantize(Decimal("0.0001")) for value in (accepted, rejected)):
+        raise ValidationError("Use at most four decimal places for inspection quantities.")
+    return accepted, rejected
+
+
 @transaction.atomic
 def inspect_delivery(*, actor, delivery, lines_data, notes=""):
     """Stockroom accepts/rejects lines; accepted stock is posted here."""
@@ -122,18 +146,7 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
         "purchase_order_line__material"
     ).all():
         data = lines_data.get(line.id, {})
-        accepted = _decimal(
-            data.get("accepted", line.quantity_received),
-            f"delivery line {line.id} accepted",
-        )
-        rejected = _decimal(
-            data.get("rejected", line.quantity_received - accepted),
-            f"delivery line {line.id} rejected",
-        )
-        if accepted + rejected > line.quantity_received:
-            raise ValidationError(
-                "Accepted plus rejected exceeds the received quantity."
-            )
+        accepted, rejected = inspection_quantities(line, data)
         if accepted == 0 and rejected == 0:
             continue
         line.quantity_accepted = accepted
@@ -182,7 +195,7 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
             delivery_line=line,
             inspector=actor,
             result=result,
-            notes=str(data.get("notes") or ""),
+            notes=str(data.get("notes") or "") if rejected > 0 else "",
         )
         inspected += 1
     if inspected == 0:

@@ -36,6 +36,20 @@
   function writingContext(field) {
     const context = {};
     const form = field.form;
+    if (form.hasAttribute("data-ai-inspection")) {
+      const lineId = field.closest("[data-inspection-rejection]")?.dataset.inspectionRejection;
+      const lines = Array.from(form.querySelectorAll("[data-inspection-line]"))
+        .map((row) => row.dataset.inspectionLine)
+        .filter((id) => !lineId || id === lineId)
+        .map((id) => ({
+          id,
+          accepted: form.elements.namedItem(`accepted_${id}`).value,
+          rejected: form.elements.namedItem(`rejected_${id}`).value,
+          reason: controlValue(form.elements.namedItem(`reason_${id}`), field),
+          notes: controlValue(form.elements.namedItem(`notes_${id}`), field),
+        }));
+      return { line_id: lineId || null, lines };
+    }
     const row = field.closest("[data-line-form], .quotation-item, tr, .inline-related");
     const rowControls = row ? Array.from(row.querySelectorAll("input, select, textarea")) : [];
     const page = document.querySelector("#main h1, #content h1")?.textContent.trim();
@@ -110,7 +124,7 @@
     updateButton();
 
     button.addEventListener("click", async () => {
-      if (!field.form || field.disabled || field.readOnly) return;
+      if (!field.form || field.matches(":disabled") || field.readOnly || field.closest("[hidden]")) return;
       const current = field.value;
       const refining = Boolean(current.trim());
       const maxLength = field.maxLength;
@@ -120,7 +134,7 @@
       setStatus("");
 
       try {
-        const response = await fetch(settings.content, {
+        const response = await fetch(field.form.dataset.aiWritingUrl || settings.content, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrf.value },
           body: JSON.stringify({ current, field: subject, max_length: maxLength, context }),

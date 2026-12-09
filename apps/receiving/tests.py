@@ -1,5 +1,7 @@
+import json
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -10,7 +12,7 @@ from django.urls import reverse
 from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
 from apps.inventory.models import StockBalance, StockMovement, Warehouse
-from apps.purchasing.models import PurchaseOrder
+from apps.purchasing.models import PurchaseOrder, PurchaseOrderLine
 from apps.purchasing.services import approve_po, send_po
 from apps.receiving.models import Delivery, NonConformance
 from apps.receiving.services import (
@@ -131,7 +133,7 @@ class ReceivingFlowTests(TestCase):
             lines_data={self.po_line.id: {"received": received}},
         )
 
-    def _inspect(self, delivery, accepted="4", rejected="0", reason=""):
+    def _inspect(self, delivery, accepted="4", rejected="0", reason="", notes=""):
         delivery_line = delivery.lines.get()
         return inspect_delivery(
             actor=self.store,
@@ -141,6 +143,7 @@ class ReceivingFlowTests(TestCase):
                     "accepted": accepted,
                     "rejected": rejected,
                     "reason": reason,
+                    "notes": notes,
                 }
             },
         )
@@ -193,6 +196,162 @@ class ReceivingFlowTests(TestCase):
             ).quantity_on_hand,
             Decimal("2"),
         )
+
+    def test_inspection_discards_rejection_details_for_a_fully_accepted_line(self):
+        delivery = self._record()
+        self._inspect(delivery, reason="Stale reason", notes="Stale notes")
+        line = delivery.lines.get()
+        self.assertEqual(line.inspection.notes, "")
+        self.assertFalse(line.non_conformances.exists())
+
+    def test_inspection_uses_whole_piece_counts_and_allows_measured_quantities(self):
+        delivery = self._record()
+        line = delivery.lines.get()
+        url = reverse("receiving:inspect", args=[delivery.public_id])
+        self.client.force_login(self.store)
+        self.assertContains(self.client.get(url), 'step="1"', count=2)
+        self.assertContains(self.client.get(url), 'max="4"', count=2)
+        quantities = {f"accepted_{line.pk}": "2.5", f"rejected_{line.pk}": "1.5"}
+        response = self.client.post(url, quantities)
+        self.assertContains(response, "Use whole numbers for accepted and rejected piece quantities.")
+        self.assertEqual(StockBalance.objects.count(), 0)
+
+        self.po_line.unit = "kg"
+        self.po_line.save(update_fields=["unit"])
+        self.assertContains(self.client.get(url), 'step="0.0001"', count=2)
+        self.assertRedirects(self.client.post(url, quantities), delivery.get_absolute_url())
+        line.refresh_from_db()
+        self.assertEqual((line.quantity_accepted, line.quantity_rejected), (Decimal("2.5"), Decimal("1.5")))
+
+    @patch("common.writing_ai.complete_json")
+    def test_ai_inspection_notes_use_saved_receipt_and_live_quantities(self, complete):
+        self.line.specification = "Shielded bearing"
+        self.line.save(update_fields=["specification"])
+        delivery = record_delivery(
+            actor=self.store,
+            purchase_order=self.po,
+            warehouse=self.warehouse,
+            lines_data={self.po_line.pk: {"received": "3", "notes": "Carton opened at receiving"}},
+            notes="Received at dock 2",
+            evidence_reference="Delivery slip 18",
+        )
+        line = delivery.lines.get()
+        url = reverse("receiving:inspection_notes_draft", args=[delivery.public_id])
+        self.client.force_login(self.store)
+        self.assertContains(
+            self.client.get(reverse("receiving:inspect", args=[delivery.public_id])),
+            f'data-ai-writing-url="{url}"',
+        )
+        complete.return_value = ({"text": "Proposed inspection summary."}, "test")
+        response = self.client.post(url, {
+            "field": "Overall inspection notes",
+            "current": "Check the seal",
+            "context": {"lines": [{
+                "id": str(line.pk), "accepted": "2.0000", "rejected": "1",
+                "reason": "Seal damaged", "received": "99",
+            }]},
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        guidance, source = complete.call_args.args
+        request_data = json.loads(source)
+        self.assertIn("proposed entries", guidance)
+        self.assertEqual(request_data["existing_text"], "Check the seal")
+        context = request_data["form_context"]
+        self.assertEqual(context["delivery"], delivery.reference)
+        self.assertEqual(context["purchase_order"], self.po.reference)
+        self.assertEqual(context["receiving_notes"], "Received at dock 2")
+        self.assertEqual(context["delivery_document_reference"], "Delivery slip 18")
+        self.assertEqual(context["items"], [{
+            "material": self.po_line.description, "unit": "pc", "expected": "4",
+            "received": "3", "proposed_accepted": "2", "proposed_rejected": "1",
+            "unaccounted": "0", "specification": "Shielded bearing",
+            "receiving_note": "Carton opened at receiving", "rejection_reason": "Seal damaged",
+        }])
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, Delivery.Status.PENDING_INSPECTION)
+
+    @patch("common.writing_ai.complete_json")
+    def test_inspection_ai_requires_permission_and_valid_quantities(self, complete):
+        delivery = self._record()
+        line = delivery.lines.get()
+        url = reverse("receiving:inspection_notes_draft", args=[delivery.public_id])
+        payload = {
+            "field": "Inspection rejection reason",
+            "context": {
+                "line_id": str(line.pk),
+                "lines": [{"id": str(line.pk), "accepted": "4", "rejected": "1"}],
+            },
+        }
+        self.client.force_login(self.requester)
+        self.assertEqual(self.client.post(url, payload, content_type="application/json").status_code, 403)
+        self.client.force_login(self.store)
+        response = self.client.post(url, payload, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("exceeds the received quantity", response.json()["error"])
+        payload["context"]["lines"][0]["rejected"] = "0"
+        response = self.client.post(url, payload, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Enter a rejected quantity", response.json()["error"])
+        complete.assert_not_called()
+
+    def test_rejection_details_are_preserved_only_for_the_rejected_item(self):
+        second_po_line = PurchaseOrderLine.objects.create(
+            purchase_order=self.po,
+            requisition_line=self.line,
+            line_no=2,
+            material=self.material,
+            description="Second bearing",
+            quantity=Decimal("4"),
+            unit="pc",
+            unit_price=self.po_line.unit_price,
+            line_total=self.po_line.line_total,
+        )
+        delivery = record_delivery(
+            actor=self.store,
+            purchase_order=self.po,
+            warehouse=self.warehouse,
+            lines_data={
+                self.po_line.pk: {"received": "4"},
+                second_po_line.pk: {"received": "4"},
+            },
+        )
+        accepted, rejected = delivery.lines.all()
+        url = reverse("receiving:inspect", args=[delivery.public_id])
+        self.client.force_login(self.store)
+        initial = self.client.get(url)
+        self.assertContains(initial, f'id="rejection-{accepted.pk}" hidden')
+        self.assertContains(initial, f'id="rejection-{rejected.pk}" hidden')
+        self.assertContains(initial, '<fieldset class="inspection-rejection" disabled>', count=2)
+        self.assertNotContains(initial, "<th>Rejection reason</th>")
+
+        data = {
+            f"accepted_{accepted.pk}": "4",
+            f"rejected_{accepted.pk}": "0",
+            f"reason_{accepted.pk}": "Discard this reason",
+            f"notes_{accepted.pk}": "Discard this note",
+            f"accepted_{rejected.pk}": "4",
+            f"rejected_{rejected.pk}": "1",
+            f"reason_{rejected.pk}": "Damaged seal",
+            f"notes_{rejected.pk}": "Photo REF-123",
+            "notes": "Overall inspection complete",
+        }
+        invalid = self.client.post(url, data)
+        self.assertContains(invalid, "Accepted plus rejected exceeds the received quantity.")
+        self.assertContains(invalid, f'id="rejection-{accepted.pk}" hidden')
+        self.assertNotContains(invalid, f'id="rejection-{rejected.pk}" hidden')
+        self.assertContains(invalid, 'value="Photo REF-123"')
+        self.assertNotContains(invalid, "Discard this note")
+
+        data[f"accepted_{rejected.pk}"] = "3"
+        self.assertRedirects(self.client.post(url, data), delivery.get_absolute_url())
+        self.assertEqual(accepted.inspection.notes, "")
+        self.assertFalse(accepted.non_conformances.exists())
+        self.assertEqual(rejected.inspection.notes, "Photo REF-123")
+        self.assertEqual(rejected.non_conformances.get().reason, "Damaged seal")
+        detail = self.client.get(delivery.get_absolute_url())
+        self.assertContains(detail, "Photo REF-123")
+        self.assertContains(detail, "Overall inspection complete")
+        self.assertNotContains(detail, "Discard this note")
 
     def test_stockroom_records_and_inspects_in_separate_steps(self):
         with self.assertRaises(ValidationError):
