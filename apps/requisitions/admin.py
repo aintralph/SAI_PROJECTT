@@ -1,21 +1,22 @@
 from django.contrib import admin
 
+from common.admin_site import WorkflowInline, WorkflowRecordAdmin
+
 from .models import Requisition, RequisitionEvent, RequisitionLine
 
 
-class RequisitionLineInline(admin.TabularInline):
+class RequisitionLineInline(WorkflowInline):
     model = RequisitionLine
-    extra = 1
 
 
-class RequisitionEventInline(admin.TabularInline):
+class RequisitionEventInline(WorkflowInline):
     model = RequisitionEvent
     extra = 0
     readonly_fields = ("actor", "action", "from_status", "to_status", "note")
 
 
 @admin.register(Requisition)
-class RequisitionAdmin(admin.ModelAdmin):
+class RequisitionAdmin(WorkflowRecordAdmin):
     list_display = (
         "reference",
         "requester",

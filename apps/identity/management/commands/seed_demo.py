@@ -4,7 +4,7 @@ from django.contrib.auth.models import Group
 from django.db import transaction
 
 from apps.catalog.models import Material, Supplier
-from apps.identity.models import Site, Tenant
+from apps.identity.models import Site, Tenant, UserProfile
 from apps.inventory.models import Warehouse
 from common.roles import ROLE_DEFINITIONS as ROLES
 
@@ -34,6 +34,7 @@ class Command(BaseCommand):
             help="Create tenant, site, warehouse, roles, catalog, and templates only.",
         )
 
+    @transaction.atomic
     def handle(self, *args, **options):
         password = options["password"]
         admin_password = options["admin_password"]
@@ -110,8 +111,9 @@ class Command(BaseCommand):
             if created or selected_password:
                 user.set_password(selected_password)
                 user.save(update_fields=["password"])
+            user.groups.remove(*Group.objects.filter(name__in=[code for code, _ in ROLES]).exclude(name=role))
             user.groups.add(Group.objects.get(name=role))
-            profile = user.profile
+            profile, _ = UserProfile.objects.get_or_create(user=user, defaults={"tenant": tenant})
             profile.tenant = tenant
             profile.site = site
             profile.department = full_name

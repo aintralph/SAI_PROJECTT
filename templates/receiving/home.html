@@ -3,10 +3,12 @@
 {% block crumb %}Receiving{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Receiving</h1><p>Record deliveries, inspect goods, and post accepted quantities to inventory.</p></div>
+  <div><h1>{% if can_record_delivery %}Receiving{% else %}Delivery records{% endif %}</h1>
+    {% if can_record_delivery %}<p>Record incoming deliveries and inspect the goods before accepting stock.</p>{% endif %}
+  </div>
 </div>
 
-<section class="panel">
+<section class="panel" id="pending-inspection">
   <div class="panel-head"><h2>Pending inspection</h2><span class="count">{{ pending_inspection|length }}</span></div>
   <div class="table-scroll">
     <table>
@@ -23,19 +25,19 @@
               {% if can_inspect %}
                 <a class="btn" href="{% url 'receiving:inspect' delivery.public_id %}">Inspect</a>
               {% else %}
-                <span class="muted">Awaiting Stockroom Lead</span>
+                <span class="muted">Awaiting Stockroom</span>
               {% endif %}
             </td>
           </tr>
         {% empty %}
-          <tr><td colspan="6"><div class="empty"><h3>Nothing pending inspection</h3><p>Recorded deliveries appear here until the Stockroom Lead inspects them.</p></div></td></tr>
+          <tr><td colspan="6"><div class="empty"><h3>Nothing pending inspection</h3><p>Recorded deliveries appear here until the Stockroom inspects them.</p></div></td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 
-<section class="panel mt">
+<section class="panel mt" id="awaiting-receipt">
   <div class="panel-head"><h2>Awaiting receipt</h2><span class="count">{{ awaiting|length }}</span></div>
   <div class="table-scroll">
     <table>

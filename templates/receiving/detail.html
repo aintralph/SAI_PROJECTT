@@ -47,7 +47,7 @@
       <div class="panel-head"><h2>Details</h2></div>
       <div class="panel-body">
         <dl class="kv">
-          <dt>PO</dt><dd><a href="{{ delivery.purchase_order.get_absolute_url }}">{{ delivery.purchase_order.reference }}</a></dd>
+          <dt>PO</dt><dd>{% if can_open_po %}<a href="{{ delivery.purchase_order.get_absolute_url }}">{{ delivery.purchase_order.reference }}</a>{% else %}{{ delivery.purchase_order.reference }}{% endif %}</dd>
           <dt>Status</dt><dd>{{ delivery.get_status_display }}</dd>
           <dt>Warehouse</dt><dd>{{ delivery.warehouse.name }}</dd>
           <dt>Received</dt><dd>{{ delivery.received_at|date:"Y-m-d H:i" }}</dd>
@@ -57,6 +57,7 @@
       </div>
     </section>
 
+    {% if show_end_user_review %}
     <section class="panel">
       <div class="panel-head"><h2>End-user acceptance</h2></div>
       <div class="panel-body">
@@ -81,6 +82,7 @@
         {% endif %}
       </div>
     </section>
+    {% endif %}
   </aside>
 </div>
 {% endblock %}

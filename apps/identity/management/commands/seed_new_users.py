@@ -7,7 +7,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.catalog.models import Material, Supplier
-from apps.identity.models import Site, Tenant
+from apps.identity.models import Site, Tenant, UserProfile
 from apps.inventory.models import Warehouse
 from common.roles import ROLE_DEFINITIONS as ROLES
 
@@ -262,7 +262,7 @@ class Command(BaseCommand):
                 ]
             )
             user.groups.set([Group.objects.get(name=data["role"])])
-            profile = user.profile
+            profile, _ = UserProfile.objects.get_or_create(user=user, defaults={"tenant": tenant})
             profile.tenant = tenant
             profile.site = site
             profile.department = data["department"]

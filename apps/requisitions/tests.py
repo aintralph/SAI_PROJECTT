@@ -95,20 +95,10 @@ class RequisitionAccessTests(TestCase):
         return user
 
     def test_sidebar_shows_requisitions_to_scoped_and_readonly_roles(self):
-        allowed = [
-            self.requestor,
-            self.odm,
-            self.site_lead,
-            self.strategic_lead,
-            self.stockroom,
-            self.stockroom_lead,
-            self.admin,
-        ]
+        allowed = [self.requestor, self.odm]
         denied = [
-            self.procurement,
-            self.invoice_coord,
-            self.finance,
-            self.staff_no_role,
+            self.procurement, self.site_lead, self.strategic_lead, self.admin,
+            self.stockroom, self.stockroom_lead, self.invoice_coord, self.finance, self.staff_no_role,
         ]
         nav_link = f'href="{reverse("requisitions:list")}"'
         for user in allowed:
@@ -129,8 +119,6 @@ class RequisitionAccessTests(TestCase):
             self.procurement,
             self.site_lead,
             self.strategic_lead,
-            self.stockroom,
-            self.stockroom_lead,
             self.admin,
         ]:
             self.client.force_login(user)
@@ -138,7 +126,7 @@ class RequisitionAccessTests(TestCase):
                 self.client.get(reverse("requisitions:list")).status_code, 200
             )
 
-        for user in [self.invoice_coord, self.finance, self.staff_no_role]:
+        for user in [self.stockroom, self.stockroom_lead, self.invoice_coord, self.finance, self.staff_no_role]:
             self.client.force_login(user)
             self.assertEqual(
                 self.client.get(reverse("requisitions:list")).status_code, 403
@@ -538,7 +526,7 @@ class RequisitionAccessTests(TestCase):
             self.client.get(
                 self.stockroom_requisition.get_absolute_url()
             ).status_code,
-            200,
+            403,
         )
 
     def test_readonly_roles_get_no_requisition_actions(self):
@@ -603,7 +591,8 @@ class RequisitionAccessTests(TestCase):
 
         dashboard = self.client.get(reverse("dashboard:home"))
         tasks_url = reverse("workflow:tasks")
-        self.assertContains(dashboard, f'<a href="{tasks_url}">PRs awaiting ODM review</a>', html=True)
+        self.assertContains(dashboard, "PRs awaiting ODM review")
+        self.assertContains(dashboard, f'<a class="kpi workspace-tile" href="{tasks_url}">')
 
         filtered = self.client.get(reverse("requisitions:list"), {"status": "approved"})
         self.assertEqual(filtered.context["requisitions"], [approved])

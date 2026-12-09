@@ -147,8 +147,7 @@ def create_stockroom_urgency_request(
         ),
         after={"is_urgent": urgent, "material": material.code},
     )
-    if urgent:
-        return _route_urgent(requisition, actor, note)
+    # Replenishment priority never skips ODM review.
     requisition.status = Requisition.Status.SUBMITTED
     requisition.submitted_at = timezone.now()
     requisition.save(

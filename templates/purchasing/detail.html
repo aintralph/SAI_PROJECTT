@@ -2,7 +2,7 @@
 {% block title %}{{ po.reference }} | Purchasing{% endblock %}
 {% block crumb %}Purchasing / {{ po.reference }}{% endblock %}
 {% block topbar_actions %}
-  {% if po.status == "sent" or po.status == "confirmed" or po.status == "partially_received" %}
+  {% if can_record_delivery %}
     <a class="btn" href="{% url 'receiving:create' po.public_id %}">Receive delivery</a>
   {% endif %}
 {% endblock %}
@@ -29,16 +29,32 @@
                 <td>{{ line.line_no }}</td>
                 <td>{{ line.description }}</td>
                 <td>{{ line.quantity|clean_number }} {{ line.unit }}</td>
-                <td>{{ line.unit_price|peso }}</td>
-                <td>{{ line.line_total|peso }}</td>
+                <td>{{ line.unit_price|currency_amount:po.currency }}</td>
+                <td>{{ line.line_total|currency_amount:po.currency }}</td>
               </tr>
             {% endfor %}
           </tbody>
-          <tfoot><tr><th colspan="4">Total</th><th>{{ po.total|peso }}</th></tr></tfoot>
+          <tfoot><tr><th colspan="4">Total</th><th>{{ po.total|currency_amount:po.currency }}</th></tr></tfoot>
         </table>
       </div>
     </section>
 
+    {% if can_view_sourcing %}
+    <section class="panel mt">
+      <div class="panel-head">
+        <h2>Supplier recommendation</h2>
+        <a class="btn btn-ghost btn-sm" href="{{ po.award.rfq.get_absolute_url }}">View quotation comparison</a>
+      </div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Selected supplier</dt><dd>{{ po.supplier.name }}</dd>
+          <dt>Quotation reference</dt><dd>{{ po.award.quotation.reference }}</dd>
+          <dt>Recommendation rationale</dt><dd>{{ po.award.rationale|default:"?"|linebreaksbr }}</dd>
+        </dl>
+      </div>
+    </section>
+    {% endif %}
+    {% if show_approvals %}
     <section class="panel mt">
       <div class="panel-head"><h2>Approvals</h2></div>
       <div class="panel-body">
@@ -54,6 +70,8 @@
         </ul>
       </div>
     </section>
+
+    {% endif %}
 
     <section class="panel mt">
       <div class="panel-head"><h2>Deliveries</h2><span class="count">{{ deliveries|length }}</span></div>
@@ -84,9 +102,9 @@
       <div class="panel-head"><h2>Details</h2></div>
       <div class="panel-body">
         <dl class="kv">
-          <dt>Requisition</dt><dd><a href="{{ po.requisition.get_absolute_url }}">{{ po.requisition.reference }}</a></dd>
+          <dt>Requisition</dt><dd>{% if can_open_requisition %}<a href="{{ po.requisition.get_absolute_url }}">{{ po.requisition.reference }}</a>{% else %}{{ po.requisition.reference }}{% endif %}</dd>
           <dt>Supplier</dt><dd>{{ po.supplier.name }}</dd>
-          <dt>Total</dt><dd>{{ po.total|peso }}</dd>
+          <dt>Total</dt><dd>{{ po.total|currency_amount:po.currency }}</dd>
           <dt>Created</dt><dd>{{ po.created_at|date:"Y-m-d H:i" }}</dd>
           <dt>Approved</dt><dd>{{ po.approved_at|date:"Y-m-d H:i"|default:"—" }}</dd>
           <dt>Sent</dt><dd>{{ po.sent_at|date:"Y-m-d H:i"|default:"—" }}</dd>
@@ -94,6 +112,7 @@
       </div>
     </section>
 
+    {% if can_approve or can_send or can_acknowledge %}
     <section class="panel mt">
       <div class="panel-head"><h2>Actions</h2></div>
       <div class="panel-body stack-sm">
@@ -105,7 +124,7 @@
               <textarea class="input" id="note" name="note" rows="3" placeholder="Required for rejection" data-ai-writing="Purchase order decision note"></textarea>
             </div>
             <div class="button-row">
-              <button class="btn" name="action" value="approve" type="submit">Approve</button>
+              <button class="btn" name="action" value="approve" type="submit">{% if can_review_po %}Endorse{% else %}Approve{% endif %}</button>
               <button class="btn btn-danger" name="action" value="reject" type="submit">Reject</button>
             </div>
           </form>
@@ -123,11 +142,10 @@
             </div>
             <button class="btn" name="action" value="acknowledge" type="submit">Record supplier acknowledgement</button>
           </form>
-        {% else %}
-          <p class="muted small">No actions are available for your role at this stage.</p>
         {% endif %}
       </div>
     </section>
+    {% endif %}
   </aside>
 </div>
 {% endblock %}

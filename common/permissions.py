@@ -18,23 +18,9 @@ ROLE_FINANCE = "finance"
 
 
 def has_any_role(user, roles):
-    """Return True only when the user's Django groups include a requested role.
+    from .access import primary_role
 
-    Deliberately no ``is_staff`` / ``is_superuser`` bypass: Django admin access
-    must not become an operational workflow approval. Use
-    :mod:`common.access` capability helpers for workflow authorization.
-    """
-
-    if not getattr(user, "is_authenticated", False):
-        return False
-    return user.groups.filter(name__in=list(roles)).exists()
-
-
-def is_staff(user):
-    return bool(
-        getattr(user, "is_authenticated", False)
-        and (user.is_staff or user.is_superuser)
-    )
+    return primary_role(user) in roles
 
 
 def role_required(*roles):
@@ -53,7 +39,9 @@ def role_required(*roles):
 def staff_required(view):
     @wraps(view)
     def wrapper(request, *args, **kwargs):
-        if not is_staff(request.user):
+        from .access import is_admin_user
+
+        if not is_admin_user(request.user):
             raise PermissionDenied
         return view(request, *args, **kwargs)
 

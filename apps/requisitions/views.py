@@ -109,7 +109,12 @@ def requisition_list(request):
                 Requisition.Status.APPROVED,
                 Requisition.Status.URGENT,
             }
-            req.action_label = "Source" if can_source_request else "View"
+            if can_source_request:
+                req.action_label = "Source"
+            elif can_manage_requisition(request.user, req):
+                req.action_label = "Revise" if req.status == Requisition.Status.RETURNED else "Open draft"
+            else:
+                req.action_label = "View"
     return render(
         request,
         "requisitions/list.html",

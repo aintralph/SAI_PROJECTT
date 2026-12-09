@@ -17,7 +17,7 @@
     <div class="panel-body">
       {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
       <div class="quotation-fields">
-        {% include "sourcing/partials/quotation_field.html" with field=form.supplier only %}
+        {% include "sourcing/partials/quotation_field.html" with field=form.supplier searchable=True only %}
         {% include "sourcing/partials/quotation_field.html" with field=form.reference only %}
         {% include "sourcing/partials/quotation_field.html" with field=form.currency only %}
       </div>
@@ -54,18 +54,15 @@
             <strong data-quote-line-total>—</strong>
           </div>
         </div>
-        <label class="quotation-compliance">
-          {{ row.form.is_compliant }}
-          {{ row.form.is_compliant.label }}
-        </label>
-        <details class="quotation-details"{% if row.form.warranty.value or row.form.notes.value or row.form.warranty.errors or row.form.notes.errors %} open{% endif %}>
-          <summary>{% if row.line.specification %}Specification, warranty and line notes{% else %}Warranty and line notes{% endif %}</summary>
-          {% if row.line.specification %}<p class="quotation-spec">{{ row.line.specification }}</p>{% endif %}
-          <div class="form-grid">
-            {% include "sourcing/partials/quotation_field.html" with field=row.form.warranty only %}
-            {% include "sourcing/partials/quotation_field.html" with field=row.form.notes only %}
-          </div>
-        </details>
+        {% if row.line.specification %}
+          <details class="quotation-details">
+            <summary>View requested specification</summary>
+            <p class="quotation-spec">{{ row.line.specification }}</p>
+          </details>
+        {% endif %}
+        <div class="quotation-warranty">
+          {% include "sourcing/partials/quotation_field.html" with field=row.form.warranty only %}
+        </div>
       </div>
     {% empty %}
       <div class="panel-body"><p class="muted">This RFQ has no items to price.</p></div>

@@ -234,11 +234,11 @@ class PermissionMatrixTests(TestCase):
             can_view_sourcing=False,
             can_manage_po=False,
             can_record_delivery=True,
-            can_inspect_delivery=False,
+            can_inspect_delivery=True,
             can_manage_inventory=True,
             can_request_issue=False,
             can_record_issue=True,
-            can_request_replenishment=True,
+            can_request_replenishment=False,
             can_approve_replenishment=False,
             can_manage_invoice=False,
             can_review_finance=False,
@@ -246,7 +246,7 @@ class PermissionMatrixTests(TestCase):
             can_record_payment=False,
         )
 
-    def test_stockroom_lead_inspects_and_approves(self):
+    def test_stockroom_lead_previews_inventory(self):
         self.assert_caps(
             ROLE_STOCKROOM_LEAD,
             can_create_requisition=False,
@@ -255,12 +255,12 @@ class PermissionMatrixTests(TestCase):
             can_view_sourcing=False,
             can_manage_po=False,
             can_record_delivery=False,
-            can_inspect_delivery=True,
-            can_manage_inventory=True,
+            can_inspect_delivery=False,
+            can_manage_inventory=False,
             can_request_issue=False,
             can_record_issue=False,
             can_request_replenishment=False,
-            can_approve_replenishment=True,
+            can_approve_replenishment=False,
             can_manage_invoice=False,
             can_review_finance=False,
             can_approve_payment=False,
@@ -303,8 +303,8 @@ class PermissionMatrixTests(TestCase):
             can_approve_replenishment=False,
             can_manage_invoice=False,
             can_review_finance=True,
-            can_approve_payment=True,
-            can_record_payment=True,
+            can_approve_payment=False,
+            can_record_payment=False,
         )
 
     def test_staff_flags_never_grant_workflow_capabilities(self):
@@ -317,7 +317,7 @@ class PermissionMatrixTests(TestCase):
             self.assertFalse(access.can_inspect_delivery(user))
             self.assertFalse(access.can_manage_invoice(user))
             self.assertFalse(access.can_review_finance(user))
-            self.assertTrue(access.is_admin_user(user))
+            self.assertFalse(access.is_admin_user(user))
 
     def test_requisition_visibility_scoping(self):
         owner = self.users[ROLE_REQUESTOR]

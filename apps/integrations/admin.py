@@ -1,10 +1,12 @@
 from django.contrib import admin
 
+from common.admin_site import WorkflowRecordAdmin
+
 from .models import OutboxEvent
 
 
 @admin.register(OutboxEvent)
-class OutboxEventAdmin(admin.ModelAdmin):
+class OutboxEventAdmin(WorkflowRecordAdmin):
     list_display = (
         "event_type",
         "aggregate_type",

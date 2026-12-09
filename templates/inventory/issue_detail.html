@@ -21,7 +21,7 @@
           <dt>Warehouse</dt><dd>{{ issue.warehouse.name|default:"—" }}</dd>
           <dt>Requested by</dt><dd>{{ issue.requester.get_username }}</dd>
           <dt>Linked requisition</dt>
-          <dd>{% if issue.requisition %}<a href="{{ issue.requisition.get_absolute_url }}">{{ issue.requisition.reference }}</a>{% else %}—{% endif %}</dd>
+          <dd>{% if can_open_requisition %}<a href="{{ issue.requisition.get_absolute_url }}">{{ issue.requisition.reference }}</a>{% elif issue.requisition %}{{ issue.requisition.reference }}{% else %}—{% endif %}</dd>
           <dt>Requested at</dt><dd>{{ issue.created_at|date:"Y-m-d H:i" }}</dd>
           <dt>Issued at</dt><dd>{{ issue.issued_at|date:"Y-m-d H:i"|default:"—" }}</dd>
           <dt>Acknowledged</dt><dd>{{ issue.acknowledged_at|date:"Y-m-d H:i"|default:"—" }}</dd>

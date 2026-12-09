@@ -21,7 +21,7 @@ ALLOWED_HOSTS = [
 ]
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "common.admin_config.SAIAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -116,6 +116,12 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LOGIN_URL = "identity:login"
 LOGIN_REDIRECT_URL = "dashboard:home"
+
+# Page 4 authorities are opt-in deployment policy. See RBAC_AUDIT.md.
+SAI_STRATEGIC_PO_LIMITS = {}
+SAI_PAYMENT_OFFICERS = {}
+SAI_STOCKROOM_APPROVAL_TENANTS = ()
+SAI_DELIVERY_ACK_TENANTS = ()
 LOGOUT_REDIRECT_URL = "identity:login"
 
 EMAIL_BACKEND = os.environ.get(

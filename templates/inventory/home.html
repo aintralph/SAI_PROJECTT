@@ -10,7 +10,11 @@
 {% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Inventory</h1><p>Balances, stock movements, issues, and stockroom approvals.</p></div>
+  <div>
+    {% if can_request_issue %}<h1>Stock availability</h1><p>Check available quantities before requesting stock.</p>
+    {% elif primary_role == "stockroom-lead" %}<h1>Stock balances</h1><p>Review available and reserved quantities by warehouse.</p>
+    {% else %}<h1>Inventory</h1><p>Check warehouse balances and recent stock movements.</p>{% endif %}
+  </div>
 </div>
 
 {% if pending_issues %}
@@ -102,27 +106,7 @@
 </section>
 {% endif %}
 
-{% if my_issues %}
-<section class="panel mt">
-  <div class="panel-head"><h2>My stock issues</h2><span class="count">{{ my_issues|length }}</span></div>
-  <div class="table-scroll">
-    <table>
-      <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th><th>Status</th><th></th></tr></thead>
-      <tbody>
-        {% for issue in my_issues %}
-          <tr>
-            <td>{{ issue.reference }}</td>
-            <td>{{ issue.material.code }} · {{ issue.material.name }}</td>
-            <td>{{ issue.quantity|clean_number }} {{ issue.unit }}</td>
-            <td><span class="badge badge-neutral">{{ issue.get_status_display }}</span></td>
-            <td><a class="btn btn-ghost" href="{{ issue.get_absolute_url }}">Open</a></td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-{% endif %}
+
 
 <section class="panel mt">
   <div class="panel-head">
@@ -153,6 +137,7 @@
   </div>
 </section>
 
+{% if not can_request_issue and primary_role != "stockroom-lead" %}
 <section class="panel mt">
   <div class="panel-head"><h2>Recent movements</h2><span class="count">{{ movements|length }}</span></div>
   <div class="table-scroll">
@@ -175,4 +160,5 @@
     </table>
   </div>
 </section>
+{% endif %}
 {% endblock %}

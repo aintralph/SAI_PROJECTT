@@ -7,6 +7,7 @@ from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
+from common.access import primary_role
 from common.ai import AIProviderError, complete_json
 from common.ai_refinement import DRAFT_RULES, REFINEMENT_RULES, include_details_to_confirm
 
@@ -46,8 +47,7 @@ WRITING_CONTEXT_FIELDS = (
 @login_required
 @require_POST
 def assist_writing(request):
-    profile = getattr(request.user, "profile", None)
-    if not (request.user.is_staff or getattr(profile, "tenant_id", None)):
+    if not primary_role(request.user):
         raise PermissionDenied("An assigned workspace is required.")
 
     try:

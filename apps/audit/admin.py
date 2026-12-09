@@ -1,10 +1,12 @@
 from django.contrib import admin
 
+from common.admin_site import WorkflowRecordAdmin
+
 from .models import AuditEvent
 
 
 @admin.register(AuditEvent)
-class AuditEventAdmin(admin.ModelAdmin):
+class AuditEventAdmin(WorkflowRecordAdmin):
     list_display = ("created_at", "action", "entity_type", "entity_id", "actor")
     list_filter = ("action", "entity_type")
     search_fields = ("entity_id", "summary", "actor__username")
@@ -21,9 +23,3 @@ class AuditEventAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
     )
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False

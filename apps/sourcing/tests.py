@@ -6,7 +6,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from apps.catalog.models import Material, Supplier
@@ -129,6 +129,7 @@ class SourcingFlowTests(TestCase):
             rationale="Best value",
         )
 
+    @override_settings(SAI_STRATEGIC_PO_LIMITS={"test": {"PHP": "100000"}})
     def test_service_flow_creates_po_and_approves_in_sequence(self):
         award, po = self._award()
         self.assertEqual(award.status, award.Status.AWARDED)
@@ -176,7 +177,6 @@ class SourcingFlowTests(TestCase):
                 f"unit_price_{self.line.id}": "110",
                 f"lead_time_days_{self.line.id}": "5",
                 f"warranty_{self.line.id}": "12 months",
-                f"is_compliant_{self.line.id}": "on",
                 f"notes_{self.line.id}": "",
             },
         )
@@ -216,6 +216,14 @@ class SourcingFlowTests(TestCase):
         page = self.client.get(url)
         self.assertContains(page, '<p class="muted">4 pc requested</p>', count=1, html=True)
         self.assertContains(page, "Sealed, 25 mm bore")
+        self.assertContains(page, 'placeholder="e.g. ABC-QTN-2026-0148"')
+        self.assertContains(page, 'aria-describedby="id_reference_helptext"')
+        self.assertContains(page, "Copy the reference exactly as it appears on the supplier’s quote. Formats vary.")
+        self.assertContains(page, 'placeholder="Supplier-stated warranty"')
+        self.assertNotContains(page, "Meets specification")
+        self.assertNotContains(page, 'name="is_compliant_')
+        self.assertNotContains(page, "Line notes")
+        self.assertNotContains(page, 'data-ai-writing="Warranty terms"')
         self.assertEqual(page.context["form"]["supplier"].value(), self.supplier.pk)
         self.assertIsNone(page.context["quotation_rows"][0]["form"]["unit_price"].value())
 
@@ -229,7 +237,6 @@ class SourcingFlowTests(TestCase):
             first_price: "",
             second_price: "0.0001",
             f"warranty_{self.line.pk}": "12 months",
-            f"is_compliant_{self.line.pk}": "on",
         }
         invalid = self.client.post(url, data)
         first_form = invalid.context["quotation_rows"][0]["form"]
@@ -246,13 +253,45 @@ class SourcingFlowTests(TestCase):
         quotation = Quotation.objects.get()
         self.assertEqual(quotation.currency, "USD")
         self.assertEqual(quotation.total_amount, Decimal("0.0001"))
-        self.assertEqual(quotation.lines.get(requisition_line=self.line).unit_price, 0)
+        first_line = quotation.lines.get(requisition_line=self.line)
+        self.assertEqual(first_line.unit_price, 0)
+        self.assertEqual(first_line.warranty, "12 months")
+        self.assertTrue(first_line.is_compliant)
         self.assertContains(self.client.get(rfq.get_absolute_url()), "USD 0.0001")
 
         duplicate = self.client.post(url, data)
         self.assertContains(duplicate, "This supplier quotation reference already exists.")
         self.assertContains(duplicate, "Supplier packaging confirmed")
         self.assertEqual(Quotation.objects.count(), 1)
+
+    def test_quotation_supplier_search_uses_the_active_workspace_catalog(self):
+        self.client.force_login(self.procurement)
+        rfq = create_rfq(actor=self.procurement, requisition=self.requisition)
+        url = reverse("sourcing:quotation_create", args=[rfq.public_id])
+        Supplier.objects.create(tenant=self.tenant, name="Supplier B", code="b-200")
+        inactive = Supplier.objects.create(
+            tenant=self.tenant, name="Inactive Supplier", code="inactive", is_active=False
+        )
+        other = Tenant.objects.create(code="other", name="Other workspace")
+        outside = Supplier.objects.create(tenant=other, name="Outside Supplier", code="outside")
+
+        page = self.client.get(url)
+        self.assertContains(page, 'role="combobox"')
+        self.assertContains(page, 'placeholder="Search or choose a supplier"')
+        self.assertContains(page, "Supplier A")
+        self.assertContains(page, "Supplier B · b-200")
+        self.assertNotContains(page, "Inactive Supplier")
+        self.assertNotContains(page, "Outside Supplier")
+        self.assertIsNone(page.context["form"]["supplier"].value())
+        for supplier in [inactive, outside]:
+            rejected = self.client.post(url, {
+                "supplier": supplier.pk,
+                "reference": "Q-SUPPLIER",
+                "currency": "PHP",
+                f"unit_price_{self.line.pk}": "125",
+            })
+            self.assertIn("supplier", rejected.context["form"].errors)
+        self.assertFalse(Quotation.objects.filter(rfq=rfq).exists())
 
     def test_create_rfq_action_locks_requisition_and_allows_blank_deadline(self):
         self.client.force_login(self.procurement)
@@ -393,6 +432,7 @@ class SourcingFlowTests(TestCase):
         with self.assertRaises(ValidationError):
             create_rfq(actor=self.strategic_lead, requisition=self.requisition)
 
+    @override_settings(SAI_STRATEGIC_PO_LIMITS={"test": {"PHP": "100000"}})
     def test_po_approval_steps_are_separated_by_lead_role(self):
         _, po = self._award()
         with self.assertRaises(ValidationError):
@@ -411,6 +451,28 @@ class SourcingFlowTests(TestCase):
             send_po(actor=self.site_lead, purchase_order=po)
         po = send_po(actor=self.procurement, purchase_order=po)
         self.assertEqual(po.status, PurchaseOrder.Status.SENT)
+
+    def test_strategic_approval_controls_and_queue_require_confirmed_limit(self):
+        _, po = self._award()
+        po = approve_po(actor=self.site_lead, purchase_order=po)
+        self.client.login(username="strategiclead", password="test-pass")
+        under_limit = str(po.total - Decimal("0.01"))
+        for limits in ({}, {po.currency: under_limit}, {"JPY": str(po.total)}):
+            with self.subTest(limits=limits), self.settings(
+                SAI_STRATEGIC_PO_LIMITS={self.tenant.code: limits}
+            ):
+                detail = self.client.get(po.get_absolute_url())
+                self.assertNotContains(detail, 'value="approve"')
+                self.assertNotContains(self.client.get(reverse("workflow:tasks")), po.reference)
+                self.client.post(
+                    reverse("purchasing:action", args=[po.public_id]),
+                    {"action": "approve"},
+                )
+                po.refresh_from_db()
+                self.assertEqual(po.status, PurchaseOrder.Status.PENDING_STRATEGIC_LEAD)
+        with self.settings(SAI_STRATEGIC_PO_LIMITS={self.tenant.code: {po.currency: str(po.total)}}):
+            self.assertContains(self.client.get(po.get_absolute_url()), 'value="approve"')
+            self.assertContains(self.client.get(reverse("workflow:tasks")), po.reference)
 
     def _draft_requisition(self, *, urgent=False, source=""):
         requisition = Requisition.objects.create(
@@ -471,7 +533,8 @@ class SourcingFlowTests(TestCase):
             ).exists()
         )
 
-    def test_stockroom_urgent_request_is_prioritized_over_end_user_urgency(self):
+    @override_settings(SAI_STOCKROOM_APPROVAL_TENANTS=("test",))
+    def test_priority_replenishment_stays_out_of_sourcing_until_reviewed(self):
         end_user = self._draft_requisition(
             urgent=True, source=Requisition.UrgencySource.END_USER
         )
@@ -483,7 +546,7 @@ class SourcingFlowTests(TestCase):
             note="Stock below safety",
             urgent=True,
         )
-        self.assertEqual(stockroom.status, Requisition.Status.URGENT)
+        self.assertEqual(stockroom.status, Requisition.Status.SUBMITTED)
         self.assertEqual(
             stockroom.urgency_source,
             Requisition.UrgencySource.STOCKROOM_LEAD,
@@ -496,8 +559,7 @@ class SourcingFlowTests(TestCase):
             for item in list(response.context["approved_requisitions"])
             if item.is_urgent
         ]
-        self.assertEqual(urgent[0].id, stockroom.id)
-        self.assertEqual(urgent[1].id, end_user.id)
+        self.assertEqual([item.id for item in urgent], [end_user.id])
 
     def test_urgency_forms_only_offer_yes_and_no(self):
         expected = [("no", "No"), ("yes", "Yes")]
@@ -508,6 +570,7 @@ class SourcingFlowTests(TestCase):
             list(StockUrgencyForm().fields["urgency"].choices), expected
         )
 
+    @override_settings(SAI_STOCKROOM_APPROVAL_TENANTS=("test",))
     def test_stockroom_request_requires_lead_approval(self):
         self.client.login(username="store", password="test-pass")
         response = self.client.get(reverse("inventory:stock_request"))
@@ -555,12 +618,13 @@ class SourcingFlowTests(TestCase):
         self.assertIsNotNone(replenishment.requisition_id)
         requisition = replenishment.requisition
         self.assertEqual(requisition.requester, self.stockroom_lead)
-        self.assertEqual(requisition.status, Requisition.Status.URGENT)
+        self.assertEqual(requisition.status, Requisition.Status.SUBMITTED)
         self.assertEqual(
             requisition.urgency_source,
             Requisition.UrgencySource.STOCKROOM_LEAD,
         )
 
+    @override_settings(SAI_STOCKROOM_APPROVAL_TENANTS=("test",))
     def test_stockroom_cannot_approve_replenishment(self):
         self.client.login(username="store", password="test-pass")
         self.client.post(
@@ -613,6 +677,7 @@ class SourcingFlowTests(TestCase):
         self.assertEqual(urgent.status, Requisition.Status.SOURCING)
         self.assertEqual(rfq.requisition_id, urgent.id)
 
+    @override_settings(SAI_STRATEGIC_PO_LIMITS={"test": {"PHP": "100000"}})
     def test_procurement_workspace_sidebar_and_unified_sections(self):
         warehouse = Warehouse.objects.create(
             tenant=self.tenant, site=self.site, code="wh", name="Main WH"
@@ -628,7 +693,8 @@ class SourcingFlowTests(TestCase):
         self.client.login(username="procurement", password="test-pass")
         dash = self.client.get(reverse("dashboard:home"))
         self.assertEqual(dash.status_code, 200)
-        self.assertContains(dash, ">Procurement</a>")
+        self.assertContains(dash, "<h1>Procurement workspace</h1>", html=True)
+        self.assertContains(dash, "Create RFQ")
         self.assertNotContains(dash, f'href="{reverse("requisitions:list")}"')
         self.assertNotContains(dash, f'href="{reverse("purchasing:list")}"')
         self.assertNotContains(dash, f'href="{reverse("receiving:home")}"')
@@ -683,6 +749,31 @@ class SourcingFlowTests(TestCase):
         self.assertEqual(po_page.status_code, 200)
         self.assertContains(po_page, "Deliveries")
         self.assertContains(po_page, delivery.reference)
+
+    @override_settings(SAI_STRATEGIC_PO_LIMITS={"test": {"PHP": "100000"}})
+    def test_lead_workspaces_follow_the_po_handoff(self):
+        _, po = self._award()
+        self.client.login(username="sitelead", password="test-pass")
+        site_queue = self.client.get(reverse("purchasing:list"))
+        self.assertContains(site_queue, "<h1>PO endorsements</h1>", html=True)
+        self.assertContains(site_queue, po.reference)
+        detail = self.client.get(po.get_absolute_url())
+        self.assertContains(detail, "View quotation comparison")
+        self.assertContains(detail, ">Endorse</button>")
+
+        self.client.login(username="strategiclead", password="test-pass")
+        self.assertNotContains(self.client.get(reverse("purchasing:list")), po.reference)
+        po = approve_po(actor=self.site_lead, purchase_order=po)
+        strategic_queue = self.client.get(reverse("purchasing:list"))
+        self.assertContains(strategic_queue, "<h1>PO approvals</h1>", html=True)
+        self.assertContains(strategic_queue, po.reference)
+        self.assertContains(self.client.get(po.get_absolute_url()), ">Approve</button>")
+
+        self.client.login(username="sitelead", password="test-pass")
+        self.assertNotContains(self.client.get(reverse("purchasing:list")), po.reference)
+        self.assertContains(
+            self.client.get(reverse("purchasing:list"), {"view": "all"}), po.reference
+        )
 
     def test_new_rfq_page_shows_pr_lines_stock_check_and_excludes_sourcing_prs(self):
         warehouse = Warehouse.objects.create(

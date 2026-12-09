@@ -1,17 +1,20 @@
 from django.contrib import admin
+from common.admin_site import MasterDataAdmin
+
+from common.admin_site import WorkflowRecordAdmin
 
 from .models import StockBalance, StockMovement, Warehouse
 
 
 @admin.register(Warehouse)
-class WarehouseAdmin(admin.ModelAdmin):
+class WarehouseAdmin(MasterDataAdmin):
     list_display = ("name", "code", "tenant", "site", "is_active")
     list_filter = ("tenant", "site", "is_active")
     search_fields = ("name", "code")
 
 
 @admin.register(StockBalance)
-class StockBalanceAdmin(admin.ModelAdmin):
+class StockBalanceAdmin(WorkflowRecordAdmin):
     list_display = (
         "material",
         "warehouse",
@@ -24,7 +27,7 @@ class StockBalanceAdmin(admin.ModelAdmin):
 
 
 @admin.register(StockMovement)
-class StockMovementAdmin(admin.ModelAdmin):
+class StockMovementAdmin(WorkflowRecordAdmin):
     list_display = (
         "created_at",
         "movement_type",

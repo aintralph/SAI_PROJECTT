@@ -20,6 +20,8 @@ class Invoice(BaseModel):
         PAID = "paid", "Paid"
         CANCELLED = "cancelled", "Cancelled"
 
+    REVIEW_STATUSES = (Status.HANDED_OFF, Status.UNDER_REVIEW, Status.DISPUTED, Status.ON_HOLD)
+
     tenant = models.ForeignKey(
         "identity.Tenant",
         on_delete=models.CASCADE,

@@ -15,6 +15,7 @@ from common.access import (
     can_resolve_issue_dispute,
     can_view_inventory,
     can_view_issue_request,
+    can_view_requisition,
     can_view_replenishment,
     can_view_stock_adjustment,
 )
@@ -74,16 +75,7 @@ def inventory_home(request):
     movements = StockMovement.objects.filter(tenant=tenant).select_related(
         "material", "warehouse", "created_by"
     )
-    if can_request_issue(request.user):
-        movements = movements.filter(created_by=request.user)
     movements = movements[:50]
-    my_issues = (
-        IssueRequest.objects.filter(tenant=tenant, requester=request.user)
-        .select_related("material", "warehouse")
-        .order_by("-created_at")[:10]
-        if can_request_issue(request.user)
-        else IssueRequest.objects.none()
-    )
     pending_issues = (
         IssueRequest.objects.filter(
             tenant=tenant, status=IssueRequest.Status.PENDING
@@ -124,7 +116,6 @@ def inventory_home(request):
             "can_record_issue": can_record_issue(request.user),
             "can_request_adjustment": can_request_adjustment(request.user),
             "can_approve_adjustment": can_approve_adjustment(request.user),
-            "my_issues": my_issues,
             "pending_issues": pending_issues,
             "disputes": disputes,
             "pending_replenishments": pending_replenishments,
@@ -259,6 +250,9 @@ def issue_list(request):
         queryset = IssueRequest.objects.filter(tenant=tenant)
     else:
         raise PermissionDenied("Issue access is required.")
+    status = request.GET.get("status", "")
+    if status in IssueRequest.Status.values:
+        queryset = queryset.filter(status=status)
     queryset = queryset.select_related(
         "requester", "material", "warehouse", "requisition"
     )
@@ -267,6 +261,8 @@ def issue_list(request):
         "inventory/issue_list.html",
         {
             "issues": queryset[:200],
+            "statuses": IssueRequest.Status.choices,
+            "selected_status": status,
             "can_record_issue": can_record_issue(request.user),
             "can_resolve_issue": can_resolve_issue_dispute(request.user),
         },
@@ -290,6 +286,7 @@ def issue_detail(request, public_id):
         "inventory/issue_detail.html",
         {
             "issue": issue,
+            "can_open_requisition": can_view_requisition(request.user, issue.requisition),
             "can_issue_stock": can_record_issue(request.user)
             and issue.status == IssueRequest.Status.PENDING,
             "can_acknowledge": can_request_issue(request.user)

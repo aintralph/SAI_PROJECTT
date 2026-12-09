@@ -17,6 +17,8 @@ class Delivery(BaseModel):
         REJECTED = "rejected", "Rejected"
         CLOSED = "closed", "Closed"
 
+    ACCEPTED_STATUSES = (Status.ACCEPTED, Status.PARTIALLY_ACCEPTED)
+
     class EndUserStatus(models.TextChoices):
         PENDING = "pending", "Awaiting end-user acceptance"
         ACCEPTED = "accepted", "Accepted by end user"

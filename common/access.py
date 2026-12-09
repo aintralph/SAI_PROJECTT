@@ -6,11 +6,16 @@ navigation, views, services, dashboards, and templates.
 
 Security rules:
 * ``is_staff`` / ``is_superuser`` never grant workflow capabilities. They only
-  keep Django admin and audit visibility working.
+  further restrict administration after a primary role has been established.
 * Services must call these helpers too; hiding a button is not authorization.
 """
 
 from __future__ import annotations
+
+from decimal import Decimal
+
+from django.conf import settings
+from django.db.models import Q
 
 from common.permissions import (
     ROLE_ADMIN,
@@ -23,7 +28,6 @@ from common.permissions import (
     ROLE_STOCKROOM,
     ROLE_STOCKROOM_LEAD,
     ROLE_STRATEGIC_LEAD,
-    is_staff,
 )
 
 # ---------------------------------------------------------------------------
@@ -92,7 +96,6 @@ ROLE_CAPABILITIES = {
             CAP_VIEW_INVENTORY,
             CAP_REQUEST_ISSUE,
             CAP_ACKNOWLEDGE_ISSUE,
-            CAP_ACKNOWLEDGE_DELIVERY,
         }
     ),
     ROLE_ODM: frozenset(
@@ -132,9 +135,9 @@ ROLE_CAPABILITIES = {
     ),
     ROLE_STOCKROOM: frozenset(
         {
-            CAP_VIEW_OWN_REQUISITIONS,
             CAP_VIEW_RECEIVING,
             CAP_RECORD_DELIVERY,
+            CAP_INSPECT_DELIVERY,
             CAP_VIEW_INVENTORY,
             CAP_MANAGE_INVENTORY,
             CAP_POST_STOCK,
@@ -143,18 +146,7 @@ ROLE_CAPABILITIES = {
             CAP_REQUEST_REPLENISHMENT,
         }
     ),
-    ROLE_STOCKROOM_LEAD: frozenset(
-        {
-            CAP_VIEW_OWN_REQUISITIONS,
-            CAP_VIEW_RECEIVING,
-            CAP_INSPECT_DELIVERY,
-            CAP_POST_STOCK,
-            CAP_VIEW_INVENTORY,
-            CAP_RESOLVE_ISSUE,
-            CAP_APPROVE_ADJUSTMENT,
-            CAP_APPROVE_REPLENISHMENT,
-        }
-    ),
+    ROLE_STOCKROOM_LEAD: frozenset({CAP_VIEW_INVENTORY}),
     ROLE_INVOICE_INTAKE: frozenset(
         {
             CAP_VIEW_INVOICING,
@@ -167,8 +159,6 @@ ROLE_CAPABILITIES = {
         {
             CAP_VIEW_INVOICING,
             CAP_REVIEW_FINANCE,
-            CAP_APPROVE_PAYMENT,
-            CAP_RECORD_PAYMENT,
             CAP_VIEW_PO_REFERENCE,
             CAP_VIEW_RECEIPT_REFERENCE,
         }
@@ -178,37 +168,42 @@ ROLE_CAPABILITIES = {
 ALL_ROLE_CODES = frozenset(ROLE_CAPABILITIES)
 
 
-def user_roles(user) -> frozenset[str]:
-    """Return the Django group role names for ``user``. Never superuser magic."""
-
-    if not getattr(user, "is_authenticated", False):
-        return frozenset()
-    cached = getattr(user, "_sai_role_names", None)
-    if cached is not None:
-        return cached
-    roles = frozenset(user.groups.values_list("name", flat=True))
-    try:
-        user._sai_role_names = roles
-    except AttributeError:
-        pass
-    return roles
+def primary_role(user):
+    """Resolve exactly one known role in an active tenant. Ignore unrelated groups."""
+    if not getattr(user, "is_authenticated", False) or not user.is_active:
+        return None
+    if hasattr(user, "_sai_request_role"):
+        return user._sai_request_role
+    profile = getattr(user, "profile", None)
+    if not profile or not profile.tenant.is_active:
+        return None
+    roles = list(user.groups.filter(name__in=ALL_ROLE_CODES).values_list("name", flat=True)[:2])
+    return roles[0] if len(roles) == 1 else None
 
 
 def user_capabilities(user) -> frozenset[str]:
-    if not getattr(user, "is_authenticated", False):
-        return frozenset()
-    cached = getattr(user, "_sai_capabilities", None)
-    if cached is not None:
-        return cached
-    capabilities = set()
-    for role in user_roles(user):
-        capabilities.update(ROLE_CAPABILITIES.get(role, ()))
-    result = frozenset(capabilities)
-    try:
-        user._sai_capabilities = result
-    except AttributeError:
-        pass
-    return result
+    role = primary_role(user)
+    caps = ROLE_CAPABILITIES.get(role, frozenset())
+    if role == ROLE_REQUESTOR and user.profile.tenant.code in settings.SAI_DELIVERY_ACK_TENANTS:
+        return caps | {CAP_ACKNOWLEDGE_DELIVERY}
+    if role in {ROLE_STOCKROOM, ROLE_STOCKROOM_LEAD}:
+        # Legacy approval workflows require confirmed tenant policy.
+        confirmed = user.profile.tenant.code in settings.SAI_STOCKROOM_APPROVAL_TENANTS
+        if role == ROLE_STOCKROOM and not confirmed:
+            return caps - {CAP_REQUEST_ADJUSTMENT, CAP_REQUEST_REPLENISHMENT}
+        if role == ROLE_STOCKROOM_LEAD and confirmed:
+            return caps | {
+                CAP_APPROVE_ADJUSTMENT,
+                CAP_APPROVE_REPLENISHMENT,
+                CAP_RESOLVE_ISSUE,
+                CAP_POST_STOCK,
+                CAP_VIEW_OWN_REQUISITIONS,
+            }
+    if role == ROLE_FINANCE:
+        authorized = settings.SAI_PAYMENT_OFFICERS.get(user.profile.tenant.code, ())
+        if user.pk in authorized:
+            return caps | {CAP_APPROVE_PAYMENT, CAP_RECORD_PAYMENT}
+    return caps
 
 
 def has_capability(user, capability) -> bool:
@@ -221,13 +216,11 @@ def has_any_capability(user, *capabilities) -> bool:
 
 
 def is_admin_user(user) -> bool:
-    """Django admin/audit staff flag. Deliberately not a workflow capability."""
-
-    return is_staff(user)
+    return primary_role(user) == ROLE_ADMIN and user.is_staff
 
 
 def has_role(user, role) -> bool:
-    return role in user_roles(user)
+    return primary_role(user) == role
 
 
 # ---------------------------------------------------------------------------
@@ -331,13 +324,11 @@ def can_view_purchase_order(user, purchase_order) -> bool:
         return False
     if can_view_purchasing(user):
         return True
-    return has_any_capability(
+    return purchase_order.status in purchase_order.APPROVED_STATUSES and has_any_capability(
         user,
         CAP_VIEW_PO_REFERENCE,
         CAP_VIEW_RECEIPT_REFERENCE,
         CAP_VIEW_RECEIVING,
-        CAP_RECORD_DELIVERY,
-        CAP_INSPECT_DELIVERY,
     )
 
 
@@ -345,15 +336,40 @@ def can_manage_po(user) -> bool:
     return has_capability(user, CAP_MANAGE_PO)
 
 
+def strategic_po_limits(user):
+    if not has_capability(user, CAP_APPROVE_PO):
+        return {}
+    return {
+        currency: Decimal(str(limit))
+        for currency, limit in settings.SAI_STRATEGIC_PO_LIMITS.get(user.profile.tenant.code, {}).items()
+    }
+
+
+def po_approval_queue(user, queryset):
+    status = queryset.model.Status
+    if has_capability(user, CAP_REVIEW_PO):
+        return queryset.filter(status=status.PENDING_SITE_LEAD)
+    limits = strategic_po_limits(user)
+    if not limits:
+        return queryset.none()
+    authority = Q()
+    for currency, limit in limits.items():
+        authority |= Q(currency=currency, total__lte=limit)
+    return queryset.filter(authority, status=status.PENDING_STRATEGIC_LEAD)
+
+
 def can_approve_po(user, purchase_order) -> bool:
     """Return True only for the role assigned to the PO's current step."""
 
-    if purchase_order is None:
+    if purchase_order is None or not primary_role(user):
+        return False
+    if purchase_order.tenant_id != user.profile.tenant_id:
         return False
     if purchase_order.status == purchase_order.Status.PENDING_SITE_LEAD:
         return has_capability(user, CAP_REVIEW_PO)
     if purchase_order.status == purchase_order.Status.PENDING_STRATEGIC_LEAD:
-        return has_capability(user, CAP_APPROVE_PO)
+        limit = strategic_po_limits(user).get(purchase_order.currency)
+        return limit is not None and purchase_order.total <= limit
     return False
 
 
@@ -392,10 +408,8 @@ def can_view_delivery(user, delivery) -> bool:
         return False
     if can_view_receiving(user):
         return True
-    if has_any_capability(
-        user, CAP_VIEW_RECEIPT_REFERENCE, CAP_VIEW_PO_REFERENCE, CAP_VIEW_OPERATIONS
-    ):
-        return True
+    if has_capability(user, CAP_VIEW_RECEIPT_REFERENCE):
+        return delivery.status in delivery.ACCEPTED_STATUSES
     if has_capability(user, CAP_ACKNOWLEDGE_DELIVERY):
         return _is_requisition_owner(user, _delivery_requisition(delivery))
     return False
@@ -568,4 +582,4 @@ def can_view_invoice(user, invoice) -> bool:
 
 
 def can_view_audit(user) -> bool:
-    return has_capability(user, CAP_VIEW_AUDIT) or is_staff(user)
+    return has_capability(user, CAP_VIEW_AUDIT)

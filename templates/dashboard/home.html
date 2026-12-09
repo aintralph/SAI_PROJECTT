@@ -1,124 +1,213 @@
 {% extends "base.html" %}
-{% block title %}Dashboard | SAI Platform{% endblock %}
+{% block title %}{{ title|default:"Dashboard" }} | SAI Platform{% endblock %}
 {% block crumb %}Dashboard{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div>
-    <h1>My work</h1>
-    <p>Queues and recent requisition activity that need attention.</p>
-  </div>
-</div>
-
-<div class="kpi-grid">
-  <div class="kpi kpi-open">
-    <span class="kpi-label">{{ kpi_labels.first|default:"Open requisitions" }}</span>
-    <strong>{{ stats.open_requisitions }}</strong>
-    {% include "partials/icon-tile.html" with icon="request" tone="blue" only %}
-  </div>
-  <div class="kpi kpi-approved">
-    <span class="kpi-label">{{ kpi_labels.second|default:"Approved requisitions" }}</span>
-    <strong>{{ stats.approved_requisitions }}</strong>
-    {% include "partials/icon-tile.html" with icon="approved" tone="green" only %}
-  </div>
-  <div class="kpi kpi-tasks">
-    <span class="kpi-label">{{ kpi_labels.third|default:"My tasks" }}</span>
-    <strong>{{ stats.my_tasks }}</strong>
-    {% include "partials/icon-tile.html" with icon="tasks" tone="amber" only %}
-  </div>
-</div>
-
-<div class="cols">
-  <div class="stack">
-    {% if can_view_requisitions %}
-      <section class="panel">
-        <div class="panel-head">
-          <h2>{% if is_procurement_workspace %}Procurement pipeline{% else %}Recent requisitions{% endif %}</h2>
-          {% if is_procurement_workspace %}
-            <a class="count" href="{% url 'sourcing:home' %}">Open workspace</a>
-          {% elif can_view_requisitions %}
-            <a class="count" href="{% url 'requisitions:list' %}">View all</a>
-          {% endif %}
-        </div>
-        {% if is_odm %}
-          {% include "requisitions/partials/recent_table.html" with requisitions=recent empty_title="No requisitions yet" only %}
-        {% else %}
-        <div class="table-scroll">
-          <table>
-            <thead><tr><th>Reference</th><th>Requester</th><th>Status</th><th>Created</th></tr></thead>
-            <tbody>
-              {% for requisition in recent %}
-                <tr>
-                  <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
-                  <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
-                  <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
-                  <td>{{ requisition.created_at|date:"Y-m-d H:i" }}</td>
-                </tr>
-              {% empty %}
-                <tr><td colspan="4"><div class="empty"><h3>No requisitions yet</h3><p>Create the first request to start the workflow.</p></div></td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% endif %}
-      </section>
-    {% else %}
-      <section class="panel">
-        <div class="panel-head"><h2>My queue</h2><span class="count">{{ queue|length }}</span></div>
-        <div class="panel-body">
-          <ul class="mini plain">
-            {% for item in queue %}
-              <li>
-                <span class="t"><b><a href="{{ item.url }}">{{ item.label }}</a></b></span>
-                <span class="mono">{{ item.count }}</span>
-              </li>
-            {% empty %}
-              <li class="muted">No role-specific queue. Use My tasks or the workspace modules.</li>
-            {% endfor %}
-          </ul>
-        </div>
-      </section>
+{% if not primary_role %}
+  <div class="page-head"><div><h1>Workspace access</h1><p>Contact your administrator to confirm your tenant and role assignment.</p></div></div>
+{% else %}
+  <div class="page-head workspace-heading">
+    <div>
+      <h1>{{ title }}</h1>
+      <p>{{ description }}</p>
+    </div>
+    {% if can_create_requisition or is_procurement_workspace or can_manage_invoice or is_audit_staff %}
+    <div class="actions">
+      {% if can_create_requisition %}
+        <a class="btn btn-primary" href="{% url 'requisitions:create' %}">New requisition</a>
+        <a class="btn btn-ghost" href="{% url 'inventory:issue_create' %}">Request stock issue</a>
+      {% elif is_procurement_workspace %}
+        <a class="btn btn-primary" href="{% url 'sourcing:home' %}">Open procurement</a>
+      {% elif can_manage_invoice %}
+        <a class="btn btn-primary" href="{% url 'invoicing:create' %}">Log invoice</a>
+      {% elif is_audit_staff %}
+        <a class="btn btn-primary" href="{% url 'admin:index' %}">Manage workspace</a>
+      {% endif %}
+    </div>
     {% endif %}
   </div>
 
-  <aside class="stack">
-    {% if can_view_requisitions %}
-      <section class="panel">
-        <div class="panel-head"><h2>My queue</h2><span class="count">{{ queue|length }}</span></div>
-        <div class="panel-body">
-          <ul class="mini plain">
-            {% for item in queue %}
-              <li>
-                <span class="t"><b><a href="{{ item.url }}">{{ item.label }}</a></b></span>
-                <span class="mono">{{ item.count }}</span>
-              </li>
-            {% empty %}
-              <li class="muted">No role-specific queue. Use My tasks or the workspace modules.</li>
-            {% endfor %}
-          </ul>
-        </div>
-      </section>
-    {% endif %}
-    <section class="panel{% if can_view_requisitions %} mt{% endif %}">
-      <div class="panel-head"><h2>Requisition status</h2></div>
-      <div class="panel-body">
-        <ul class="mini plain">
-          {% for row in status_rows %}
-            <li><span class="t"><b>{{ row.status|title }}</b></span><span class="mono">{{ row.total }}</span></li>
+  {% if tiles %}
+    <div class="workspace-tiles">
+      {% for tile in tiles %}
+        <a class="kpi workspace-tile" href="{{ tile.url }}">
+          <span class="kpi-label">{{ tile.label }}</span>
+          <strong>{{ tile.count }}</strong>
+          {% include "partials/icon-tile.html" with icon=tile.icon tone=tile.tone only %}
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if primary_role == "procurement-odm" %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Recent requisitions</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'requisitions:list' %}">View all</a>
+      </div>
+      {% include "requisitions/partials/recent_table.html" with requisitions=recent empty_title="No requisitions yet" only %}
+    </section>
+  {% elif can_create_requisition %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Recent requests</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'requisitions:list' %}">View all</a>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Reference</th><th>Needed by</th><th>Created</th><th>Status</th></tr></thead>
+          <tbody>
+          {% for requisition in recent %}
+            <tr>
+              <td><a href="{{ requisition.get_absolute_url }}">{{ requisition.reference }}</a></td>
+              <td>{{ requisition.needed_by|date:"Y-m-d"|default:"?" }}</td>
+              <td>{{ requisition.created_at|date:"Y-m-d" }}</td>
+              <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
+            </tr>
           {% empty %}
-            <li class="muted">No data yet.</li>
+            <tr><td colspan="4"><div class="empty"><h3>No requests yet</h3></div></td></tr>
           {% endfor %}
-        </ul>
+          </tbody>
+        </table>
       </div>
     </section>
-    <section class="panel mt">
-      <div class="panel-head"><h2>Quick actions</h2></div>
-      <div class="panel-body stack-sm">
-        {% if can_create_requisition %}
-          <a class="btn btn-primary" href="{% url 'requisitions:create' %}">New requisition</a>
-        {% endif %}
-        <a class="btn btn-ghost" href="{% url 'workflow:tasks' %}">Open my tasks</a>
+  {% elif is_procurement_workspace %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Requisitions ready to source</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'sourcing:home' %}#ready-to-source">View sourcing queue</a>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Requisition</th><th>Needed by</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for requisition in sourcing_requests %}
+            <tr>
+              <td>{{ requisition.reference }}</td>
+              <td>{{ requisition.needed_by|date:"Y-m-d"|default:"?" }}</td>
+              <td><span class="badge badge-neutral">{{ requisition.get_status_display }}</span></td>
+              <td><a class="btn btn-sm" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4"><div class="empty"><h3>No requisitions ready to source</h3></div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
       </div>
     </section>
-  </aside>
-</div>
+  {% elif primary_role == "stockroom" %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Pending inspection</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'receiving:home' %}">Open receiving</a>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Delivery</th><th>Supplier</th><th>Warehouse</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for delivery in inspection_queue %}
+            <tr>
+              <td>{{ delivery.reference }}</td><td>{{ delivery.supplier.name }}</td><td>{{ delivery.warehouse.name }}</td>
+              <td><a class="btn btn-sm" href="{% url 'receiving:inspect' delivery.public_id %}">Inspect delivery</a></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4"><div class="empty"><h3>No deliveries awaiting inspection</h3></div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% elif orders_title %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>{{ orders_title }}</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'purchasing:list' %}?view=all">View PO history</a>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>PO</th><th>Supplier</th><th>Total</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for po in orders %}
+            <tr>
+              <td>{{ po.reference }}</td><td>{{ po.supplier.name }}</td>
+              <td>{{ po.total|clean_number }} {{ po.currency }}</td>
+              <td><a class="btn btn-sm" href="{{ po.get_absolute_url }}">Review PO</a></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4"><div class="empty"><h3>No orders in this queue</h3></div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% elif invoices_title %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>{{ invoices_title }}</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'invoicing:home' %}?view=all">View invoice history</a>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Invoice no.</th><th>Supplier</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+          {% for invoice in recent_invoices %}
+            <tr>
+              <td>{{ invoice.invoice_number }}</td><td>{{ invoice.supplier.name }}</td>
+              <td><span class="badge badge-neutral">{{ invoice.get_status_display }}</span></td>
+              <td><a class="btn btn-sm" href="{{ invoice.get_absolute_url }}">{% if can_manage_invoice %}Prepare handoff{% else %}Review invoice{% endif %}</a></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4"><div class="empty"><h3>No invoices in this queue</h3></div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% elif primary_role == "stockroom-lead" %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Stock balances</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'inventory:home' %}">Browse balances</a>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Material</th><th>Warehouse</th><th>On hand</th><th>Reserved</th><th>Available</th></tr></thead>
+          <tbody>
+          {% for balance in balances %}
+            <tr>
+              <td>{{ balance.material.name }}</td><td>{{ balance.warehouse.name }}</td>
+              <td>{{ balance.quantity_on_hand|clean_number }} {{ balance.material.unit }}</td>
+              <td>{{ balance.quantity_reserved|clean_number }} {{ balance.material.unit }}</td>
+              <td>{{ balance.available|clean_number }} {{ balance.material.unit }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="5"><div class="empty"><h3>No stock balances yet</h3></div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% elif is_system_administrator %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Recent audit activity</h2>
+        <a class="btn btn-ghost btn-sm" href="{% url 'audit:list' %}">Open audit trail</a>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>When</th><th>Activity</th><th>Actor</th></tr></thead>
+          <tbody>
+          {% for event in audit_events %}
+            <tr>
+              <td>{{ event.created_at|date:"Y-m-d H:i" }}</td><td>{{ event.summary|default:event.action }}</td>
+              <td>{{ event.actor.get_username|default:"System" }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3"><div class="empty"><h3>No audit activity yet</h3></div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+{% endif %}
 {% endblock %}

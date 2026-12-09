@@ -12,6 +12,7 @@ from common.access import (
     can_acknowledge_delivery,
     can_inspect_delivery,
     can_record_delivery,
+    can_view_purchase_order,
     can_view_delivery,
     can_view_own_deliveries,
     can_view_receiving,
@@ -44,7 +45,7 @@ def _require_record_delivery(user):
 
 def _require_inspection(user):
     if not can_inspect_delivery(user):
-        raise PermissionDenied("Stockroom Lead inspection access is required.")
+        raise PermissionDenied("Stockroom inspection access is required.")
 
 
 def _require_delivery_view(user, delivery):
@@ -58,11 +59,7 @@ def receiving_home(request):
     tenant = _tenant(request)
     awaiting = PurchaseOrder.objects.filter(
         tenant=tenant,
-        status__in=[
-            PurchaseOrder.Status.SENT,
-            PurchaseOrder.Status.CONFIRMED,
-            PurchaseOrder.Status.PARTIALLY_RECEIVED,
-        ],
+        status__in=PurchaseOrder.RECEIVING_STATUSES,
     ).select_related("supplier", "requisition")
     deliveries = Delivery.objects.filter(tenant=tenant).select_related(
         "purchase_order", "supplier", "warehouse"
@@ -281,6 +278,9 @@ def delivery_detail(request, public_id):
             "can_inspect": can_inspect,
             "can_record_delivery": can_record_delivery(request.user),
             "can_end_user_act": can_end_user_act,
+            "show_end_user_review": can_end_user_act
+            or delivery.end_user_status != Delivery.EndUserStatus.PENDING,
+            "can_open_po": can_view_purchase_order(request.user, delivery.purchase_order),
         },
     )
 

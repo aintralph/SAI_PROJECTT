@@ -1,31 +1,82 @@
 """Navigation/template flags derived from the central access policy."""
 
+from django.urls import reverse
+
 from common import access
+from common.roles import ROLE_DEFINITIONS
+
+
+ROLE_TABS = {
+    access.ROLE_ADMIN: ("Audit trail", "Administration"),
+    access.ROLE_REQUESTOR: ("My requisitions", "Stock availability", "My stock issues"),
+    access.ROLE_ODM: ("Requisitions",),
+    access.ROLE_PROCUREMENT: ("Procurement",),
+    access.ROLE_SITE_LEAD: ("PO endorsements",),
+    access.ROLE_STRATEGIC_LEAD: ("PO approvals",),
+    access.ROLE_STOCKROOM: ("Receiving", "Stock issues", "Inventory"),
+    access.ROLE_STOCKROOM_LEAD: ("Stock balances",),
+    access.ROLE_INVOICE_INTAKE: ("Invoice intake",),
+    access.ROLE_FINANCE: ("Invoice review",),
+}
+ROLE_LABELS = dict(ROLE_DEFINITIONS)
+
+# Route, glyph, accent, and additional routes in the same navigation section.
+TAB_LINKS = {
+    "Dashboard": ("dashboard:home", "dashboard", "blue", ("dashboard",)),
+    "My tasks": ("workflow:tasks", "tasks", "amber", ("workflow",)),
+    "Audit trail": ("audit:list", "audit", "cyan", ("audit",)),
+    "Administration": ("admin:index", "admin", "purple", ("admin",)),
+    "My requisitions": ("requisitions:list", "request", "orange", ("requisitions",)),
+    "Requisitions": ("requisitions:list", "request", "orange", ("requisitions",)),
+    "My deliveries": ("receiving:my_deliveries", "deliveries", "cyan", ()),
+    "Procurement": ("sourcing:home", "purchasing", "orange", ("sourcing", "purchasing")),
+    "PO endorsements": ("purchasing:list", "purchasing", "green", ("purchasing",)),
+    "PO approvals": ("purchasing:list", "approved", "green", ("purchasing",)),
+    "Receiving": ("receiving:home", "receiving", "cyan", ("receiving",)),
+    "Stock availability": ("inventory:home", "stock", "green", ()),
+    "Inventory": ("inventory:home", "stock", "green", ()),
+    "Stock balances": ("inventory:home", "stock", "green", ()),
+    "My stock issues": ("inventory:issue_list", "issue", "orange", ("inventory:issue_create", "inventory:issue_detail")),
+    "Stock issues": ("inventory:issue_list", "issue", "orange", ("inventory:issue_detail",)),
+    "Stockroom approvals": ("inventory:replenishment_list", "approved", "amber", ("inventory:adjustment_list",)),
+    "Invoice intake": ("invoicing:home", "invoice", "purple", ("invoicing",)),
+    "Invoice review": ("invoicing:home", "invoice", "purple", ("invoicing",)),
+}
+
+
+def navigation(request, role):
+    if not role:
+        return []
+    tabs = ROLE_TABS[role]
+    has_tasks = role not in {access.ROLE_ADMIN, access.ROLE_STOCKROOM_LEAD}
+    if role == access.ROLE_ADMIN and not access.is_admin_user(request.user):
+        tabs = ("Audit trail",)
+    if role == access.ROLE_REQUESTOR and access.can_view_own_deliveries(request.user):
+        tabs += ("My deliveries",)
+    if role == access.ROLE_STOCKROOM_LEAD and access.can_approve_replenishment(request.user):
+        tabs += ("Stock issues", "Stockroom approvals")
+        has_tasks = True
+    labels = ("Dashboard", "My tasks", *tabs) if has_tasks else ("Dashboard", *tabs)
+    match = request.resolver_match
+    links = []
+    for label in labels:
+        route, icon, tone, related = TAB_LINKS[label]
+        active = match and (match.view_name == route or match.view_name in related or match.namespace in related)
+        links.append({"label": label, "url": reverse(route), "icon": icon, "tone": tone, "active": active})
+    return links
 
 
 def nav_access(request):
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated:
         return {}
-    roles = access.user_roles(user)
-    is_procurement_workspace = access.has_role(
-        user, access.ROLE_PROCUREMENT
-    ) and not access.has_any_capability(
-        user,
-        access.CAP_APPROVE_REQUISITION,
-        access.CAP_REVIEW_PO,
-        access.CAP_APPROVE_PO,
-        access.CAP_MANAGE_USERS,
-        access.CAP_RECORD_DELIVERY,
-        access.CAP_INSPECT_DELIVERY,
-        access.CAP_REQUEST_ISSUE,
-    )
+    role = access.primary_role(user)
     return {
-        "nav_roles": roles,
-        "is_procurement_workspace": is_procurement_workspace,
-        "is_system_administrator": access.has_role(
-            user, access.ROLE_ADMIN
-        ),
+        "primary_role": role,
+        "role_label": ROLE_LABELS.get(role, "Access unassigned"),
+        "navigation": navigation(request, role),
+        "is_procurement_workspace": role == access.ROLE_PROCUREMENT,
+        "is_system_administrator": role == access.ROLE_ADMIN,
         "can_view_requisitions": access.can_view_requisition_list(user),
         "can_create_requisition": access.can_create_requisition(user),
         "can_view_sourcing": access.can_view_sourcing(user),

@@ -49,20 +49,13 @@ class InvoiceForm(forms.ModelForm):
             self.fields["purchase_order"].queryset = (
                 PurchaseOrder.objects.filter(
                     tenant=tenant,
-                    status__in=[
-                        PurchaseOrder.Status.APPROVED,
-                        PurchaseOrder.Status.SENT,
-                        PurchaseOrder.Status.CONFIRMED,
-                        PurchaseOrder.Status.PARTIALLY_RECEIVED,
-                        PurchaseOrder.Status.RECEIVED,
-                        PurchaseOrder.Status.CLOSED,
-                    ],
+                    status__in=PurchaseOrder.APPROVED_STATUSES,
                 )
                 .select_related("supplier", "requisition")
                 .order_by("-created_at")
             )
             self.fields["delivery"].queryset = (
-                Delivery.objects.filter(tenant=tenant)
+                Delivery.objects.filter(tenant=tenant, status__in=Delivery.ACCEPTED_STATUSES)
                 .select_related("purchase_order", "supplier")
                 .order_by("-received_at")
             )

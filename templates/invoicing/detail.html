@@ -25,21 +25,26 @@
           <dt>Amount</dt><dd>{{ invoice.amount|peso }}</dd>
           <dt>Invoiced quantity</dt><dd>{{ invoice.quantity_invoiced|clean_number }}</dd>
           <dt>Purchase order</dt>
-          <dd><a href="{{ invoice.purchase_order.get_absolute_url }}">{{ invoice.purchase_order.reference }}</a></dd>
+          <dd>
+            {% if can_open_po %}<a href="{{ invoice.purchase_order.get_absolute_url }}">{{ invoice.purchase_order.reference }}</a>
+            {% else %}{{ invoice.purchase_order.reference }}{% endif %}
+          </dd>
           <dt>Receipt</dt>
           <dd>
-            {% if invoice.delivery %}
+            {% if can_open_receipt %}
               <a href="{{ invoice.delivery.get_absolute_url }}">{{ invoice.delivery.reference }}</a>
             {% else %}—{% endif %}
           </dd>
           <dt>Logged by</dt><dd>{{ invoice.logged_by.get_username }} · {{ invoice.created_at|date:"Y-m-d H:i" }}</dd>
           <dt>Handed off</dt><dd>{{ invoice.handed_off_by.get_username|default:"—" }} · {{ invoice.handed_off_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+          {% if finance_history %}
           <dt>Reviewed by</dt><dd>{{ invoice.reviewed_by.get_username|default:"—" }} · {{ invoice.reviewed_at|date:"Y-m-d H:i"|default:"—" }}</dd>
           <dt>Approved for payment</dt>
           <dd>{{ invoice.approved_for_payment_by.get_username|default:"—" }} · {{ invoice.approved_for_payment_at|date:"Y-m-d H:i"|default:"—" }}</dd>
           <dt>Paid</dt><dd>{{ invoice.paid_at|date:"Y-m-d H:i"|default:"—" }}{% if invoice.payment_reference %} · {{ invoice.payment_reference }}{% endif %}</dd>
+          {% endif %}
         </dl>
-        {% if invoice.remarks %}<p class="note">{{ invoice.remarks|linebreaksbr }}</p>{% endif %}
+        {% if show_invoice_remarks and invoice.remarks %}<p class="note">{{ invoice.remarks|linebreaksbr }}</p>{% endif %}
       </div>
     </section>
 
@@ -66,6 +71,7 @@
       </div>
     </section>
 
+    {% if finance_history %}
     <section class="panel">
       <div class="panel-head"><h2>Match history</h2><span class="count">{{ invoice.matches.count }}</span></div>
       <div class="table-scroll">
@@ -112,6 +118,7 @@
         </table>
       </div>
     </section>
+    {% endif %}
   </div>
 
   <aside class="stack">

@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 
+from common.access import primary_role
 from common.roles import ROLE_DEFINITIONS
 
 
@@ -38,8 +39,7 @@ class Command(BaseCommand):
 
             User = get_user_model()
             users = (
-                User.objects.select_related("profile")
-                .prefetch_related("groups")
+                User.objects.select_related("profile__tenant")
                 .order_by("id")
             )
             count = 0
@@ -157,10 +157,8 @@ class Command(BaseCommand):
             "DELETE FROM user_mgmt.user_roles WHERE user_id = %s",
             [user_mgmt_id],
         )
-        for group in user.groups.all():
-            role_id = role_ids.get(group.name)
-            if role_id is None:
-                continue
+        role_id = role_ids.get(primary_role(user))
+        if role_id is not None:
             cursor.execute(
                 """
                 INSERT INTO user_mgmt.user_roles

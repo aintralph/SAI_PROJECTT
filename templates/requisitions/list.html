@@ -3,7 +3,10 @@
 {% block crumb %}Requisitions{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Requisitions</h1><p>Requests for indirect materials and line spare parts.</p></div>
+  <div>
+    {% if can_create_requisition %}<h1>My requisitions</h1><p>Track submitted requests and reopen drafts or returns.</p>
+    {% else %}<h1>Requisitions</h1>{% endif %}
+  </div>
   {% if can_create_requisition %}
     <div class="actions">
       <a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>
@@ -13,7 +16,7 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>{% if is_odm %}Recent requisitions{% else %}All requisitions{% endif %}</h2>
+    <h2>{% if can_create_requisition %}My requests{% elif is_odm %}Recent requisitions{% else %}Requisition records{% endif %}</h2>
     <form class="inline" method="get">
       <input class="input" type="search" name="q" value="{{ query }}" placeholder="Search reference or item" aria-label="Search reference or item">
       <select class="input" name="status" aria-label="Requisition status">
@@ -31,13 +34,13 @@
   <div class="table-scroll">
     <table>
       <thead>
-        <tr><th>Reference</th><th>Requester</th><th>Status</th><th>Urgency</th><th>Needed by</th><th>Created</th><th>Action</th></tr>
+        <tr><th>Reference</th>{% if not can_create_requisition %}<th>Requester</th>{% endif %}<th>Status</th><th>Urgency</th><th>Needed by</th><th>Created</th><th>Action</th></tr>
       </thead>
       <tbody>
         {% for requisition in requisitions %}
           <tr>
             <td><span class="mono">{{ requisition.reference }}</span></td>
-            <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
+            {% if not can_create_requisition %}<td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>{% endif %}
             <td>
               <span class="badge badge-neutral">{{ requisition.get_status_display }}</span>
             </td>
@@ -53,7 +56,7 @@
             <td><a class="btn btn-sm" href="{{ requisition.get_absolute_url }}">{{ requisition.action_label }}</a></td>
           </tr>
         {% empty %}
-          <tr><td colspan="7"><div class="empty"><h3>No requisitions found</h3><p>Adjust the filters or create a new request.</p>{% if can_create_requisition %}<a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>{% endif %}</div></td></tr>
+          <tr><td colspan="{% if can_create_requisition %}6{% else %}7{% endif %}"><div class="empty"><h3>No requisitions found</h3><p>Try adjusting the filters.</p></div></td></tr>
         {% endfor %}
       </tbody>
     </table>

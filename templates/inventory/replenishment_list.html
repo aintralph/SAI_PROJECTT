@@ -28,8 +28,9 @@
             <td>{{ request.requested_by.get_username }}</td>
             <td><span class="badge badge-neutral">{{ request.get_status_display }}</span></td>
             <td>
-              {% if request.requisition %}
+              {% if request.requisition and request.requisition.requester_id == user.id %}
                 <a href="{{ request.requisition.get_absolute_url }}">{{ request.requisition.reference }}</a>
+              {% elif request.requisition %}{{ request.requisition.reference }}
               {% else %}—{% endif %}
             </td>
             <td>

@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from apps.catalog.models import Material
@@ -33,6 +33,7 @@ from apps.workflow.models import WorkflowTask
 User = get_user_model()
 
 
+@override_settings(SAI_STOCKROOM_APPROVAL_TENANTS=("test",))
 class InventoryFlowTests(TestCase):
     def setUp(self):
         self.tenant = Tenant.objects.create(code="test", name="Test Tenant")
@@ -284,7 +285,7 @@ class InventoryFlowTests(TestCase):
             Decimal("7"),
         )
 
-    def test_replenishment_approval_creates_urgent_requisition(self):
+    def test_replenishment_approval_creates_priority_requisition_for_review(self):
         replenishment = create_replenishment_request(
             actor=self.store,
             material=self.material,
@@ -303,7 +304,7 @@ class InventoryFlowTests(TestCase):
         self.assertIsNotNone(replenishment.requisition_id)
         requisition = replenishment.requisition
         self.assertEqual(requisition.requester, self.lead)
-        self.assertEqual(requisition.status, "urgent")
+        self.assertEqual(requisition.status, "submitted")
         self.assertEqual(requisition.urgency_source, "stockroom_lead")
 
     def test_stockroom_cannot_create_direct_purchasing_request(self):

@@ -66,7 +66,7 @@ class TaskQueueTests(TestCase):
         self.assertNotContains(response, "<th>Status</th>", html=True)
         self.assertContains(
             response,
-            f'<a class="btn btn-sm" href="{self.requisition.get_absolute_url()}">Review</a>',
+            f'<a class="btn btn-sm" href="{self.requisition.get_absolute_url()}">Review requisition</a>',
             html=True,
         )
         detail = self.client.get(self.requisition.get_absolute_url())

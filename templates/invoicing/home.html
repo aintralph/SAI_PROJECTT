@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Invoicing | SAI Platform{% endblock %}
-{% block crumb %}Invoicing{% endblock %}
+{% block title %}{{ heading }} | SAI Platform{% endblock %}
+{% block crumb %}{{ heading }}{% endblock %}
 {% block topbar_actions %}
   {% if can_intake %}
     <a class="btn" href="{% url 'invoicing:create' %}">Log invoice</a>
@@ -8,32 +8,29 @@
 {% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Invoicing</h1><p>Invoice intake, finance review, three-way matching, and payment recording.</p></div>
+  <div>
+    <h1>{{ heading }}</h1>
+    {% if can_intake %}<p>Log supplier invoices and hand them off to Finance.</p>
+    {% elif can_finance %}<p>Review invoices against approved orders and accepted receipts.</p>{% endif %}
+  </div>
 </div>
 
-<div class="kpi-grid">
-  <div class="kpi kpi-open">
-    <span class="kpi-label">Awaiting intake handoff</span>
-    <strong>{{ queues.intake }}</strong>
-    {% include "partials/icon-tile.html" with icon="receiving" tone="blue" only %}
-  </div>
-  <div class="kpi kpi-tasks">
-    <span class="kpi-label">Awaiting finance review</span>
-    <strong>{{ queues.review }}</strong>
-    {% include "partials/icon-tile.html" with icon="tasks" tone="amber" only %}
-  </div>
-  <div class="kpi kpi-approved">
-    <span class="kpi-label">Approved for payment</span>
-    <strong>{{ queues.payment }}</strong>
-    {% include "partials/icon-tile.html" with icon="approved" tone="green" only %}
-  </div>
-</div>
+{% if can_intake or can_finance %}
+  <nav class="workspace-links" aria-label="Invoice views">
+    <a class="btn {% if show_history %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'invoicing:home' %}"{% if not show_history %} aria-current="page"{% endif %}>{% if can_intake %}Awaiting handoff{% else %}Review queue{% endif %}</a>
+    {% if can_approve_payment %}<a class="btn {% if selected_status == 'matched' %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'invoicing:home' %}?status=matched"{% if selected_status == 'matched' %} aria-current="page"{% endif %}>Payment approval</a>{% endif %}
+    {% if can_record_payment %}<a class="btn {% if selected_status == 'approved_for_payment' %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'invoicing:home' %}?status=approved_for_payment"{% if selected_status == 'approved_for_payment' %} aria-current="page"{% endif %}>Record payments</a>{% endif %}
+    <a class="btn {% if show_history and not selected_status %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'invoicing:home' %}?view=all"{% if show_history and not selected_status %} aria-current="page"{% endif %}>Invoice history</a>
+  </nav>
+{% endif %}
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Invoices</h2>
+    <h2>{{ section }}</h2>
+    {% if show_history %}
     <form class="inline" method="get">
-      <select class="input" name="status">
+      <input type="hidden" name="view" value="all">
+      <select class="input" name="status" aria-label="Invoice status">
         <option value="">All statuses</option>
         {% for value, label in statuses %}
           <option value="{{ value }}"{% if value == selected_status %} selected{% endif %}>{{ label }}</option>
@@ -41,6 +38,7 @@
       </select>
       <button class="btn btn-ghost" type="submit">Filter</button>
     </form>
+    {% endif %}
   </div>
   <div class="table-scroll">
     <table>
@@ -55,10 +53,10 @@
             <td>{{ invoice.amount|peso }}</td>
             <td><span class="badge badge-neutral">{{ invoice.get_status_display }}</span></td>
             <td>{{ invoice.created_at|date:"Y-m-d" }}</td>
-            <td><a class="btn btn-ghost" href="{{ invoice.get_absolute_url }}">Open</a></td>
+            <td><a class="btn btn-ghost" href="{{ invoice.get_absolute_url }}">{% if can_intake and invoice.status == 'logged' %}Prepare handoff{% elif can_finance and not show_history %}Review invoice{% else %}Open invoice{% endif %}</a></td>
           </tr>
         {% empty %}
-          <tr><td colspan="8"><div class="empty"><h3>No invoices</h3><p>Invoice Intake can log the first supplier invoice.</p></div></td></tr>
+          <tr><td colspan="8"><div class="empty"><h3>No invoices in this view</h3></div></td></tr>
         {% endfor %}
       </tbody>
     </table>

@@ -353,14 +353,6 @@ textarea.line-field-spec .input,
   font-size: 12px;
 }
 
-.quotation-compliance {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  font-size: 12px;
-}
-
 .quotation-details {
   margin-top: 10px;
   border-top: 1px solid var(--border);
@@ -385,6 +377,11 @@ textarea.line-field-spec .input,
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.quotation-warranty {
+  max-width: 22rem;
+  margin-top: 10px;
 }
 
 .quotation-line-total,
@@ -432,3 +429,35 @@ textarea.line-field-spec .input,
 }
 
 [hidden]{display:none !important}
+
+.workspace-heading .actions {
+  flex-wrap: wrap;
+}
+
+.workspace-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.workspace-tile {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.workspace-tile:only-child {
+  max-width: 28rem;
+}
+
+.workspace-tile:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
+.workspace-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}

@@ -47,6 +47,10 @@ def log_invoice(
         raise ValidationError(
             "The delivery does not belong to the selected purchase order."
         )
+    if purchase_order.status not in purchase_order.APPROVED_STATUSES:
+        raise ValidationError("Choose an approved purchase order.")
+    if delivery is not None and delivery.status not in delivery.ACCEPTED_STATUSES:
+        raise ValidationError("Choose an accepted receipt.")
     if not invoice_number.strip():
         raise ValidationError("An invoice number is required.")
     amount = Decimal(str(amount))
@@ -477,8 +481,8 @@ def release_invoice(*, actor, invoice, note=""):
 def cancel_invoice(*, actor, invoice, note=""):
     _require(actor, can_manage_invoice, "Invoice Intake access is required.")
     invoice = Invoice.objects.select_for_update().get(pk=invoice.pk)
-    if invoice.status in {Invoice.Status.PAID, Invoice.Status.CANCELLED}:
-        raise ValidationError("This invoice cannot be cancelled.")
+    if invoice.status != Invoice.Status.LOGGED:
+        raise ValidationError("Only an invoice awaiting handoff can be cancelled.")
     invoice.status = Invoice.Status.CANCELLED
     invoice.remarks = (invoice.remarks + "\nCancelled: " + note).strip()
     invoice.save(update_fields=["status", "remarks", "updated_at"])

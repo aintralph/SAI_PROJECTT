@@ -3,25 +3,23 @@
 {% block crumb %}My tasks{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>My tasks</h1><p>Open work assigned to you or your role.</p></div>
+  <div><h1>{{ heading }}</h1></div>
 </div>
 <section class="panel">
   <div class="panel-head"><h2>Task queue</h2><span class="count">{{ tasks|length }} shown</span></div>
   <div class="table-scroll">
     <table>
-      <thead><tr><th>Task</th><th>Type</th><th>Role</th><th>Priority</th><th>Due</th><th>Action</th></tr></thead>
+      <thead><tr><th>Task</th><th>Priority</th><th>Due</th><th>Action</th></tr></thead>
       <tbody>
         {% for task in tasks %}
           <tr>
             <td>{{ task.title }}</td>
-            <td>{{ task.task_type }}</td>
-            <td>{{ task.role_name|default:"—" }}</td>
             <td>{{ task.get_priority_display }}</td>
             <td>{{ task.due_at|date:"Y-m-d"|default:"—" }}</td>
-            <td><a class="btn btn-sm" href="{{ task.review_url }}">Review</a></td>
+            <td><a class="btn btn-sm" href="{{ task.review_url }}">{{ task.action_label }}</a></td>
           </tr>
         {% empty %}
-          <tr><td colspan="6"><div class="empty"><h3>No open tasks</h3><p>You are caught up.</p></div></td></tr>
+          <tr><td colspan="4"><div class="empty"><h3>No open tasks</h3></div></td></tr>
         {% endfor %}
       </tbody>
     </table>

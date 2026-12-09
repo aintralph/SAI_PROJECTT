@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from apps.catalog.models import Material, Supplier
@@ -29,6 +29,7 @@ from apps.sourcing.services import (
 User = get_user_model()
 
 
+@override_settings(SAI_STRATEGIC_PO_LIMITS={"test": {"PHP": "100000"}})
 class ReceivingFlowTests(TestCase):
     def setUp(self):
         self.tenant = Tenant.objects.create(code="test", name="Test Tenant")
@@ -133,7 +134,7 @@ class ReceivingFlowTests(TestCase):
     def _inspect(self, delivery, accepted="4", rejected="0", reason=""):
         delivery_line = delivery.lines.get()
         return inspect_delivery(
-            actor=self.stockroom_lead,
+            actor=self.store,
             delivery=delivery,
             lines_data={
                 delivery_line.id: {
@@ -193,7 +194,7 @@ class ReceivingFlowTests(TestCase):
             Decimal("2"),
         )
 
-    def test_recording_and_inspection_require_separate_roles(self):
+    def test_stockroom_records_and_inspects_in_separate_steps(self):
         with self.assertRaises(ValidationError):
             record_delivery(
                 actor=self.stockroom_lead,
@@ -204,7 +205,7 @@ class ReceivingFlowTests(TestCase):
         delivery = self._record(received="1")
         with self.assertRaises(ValidationError):
             inspect_delivery(
-                actor=self.store,
+                actor=self.stockroom_lead,
                 delivery=delivery,
                 lines_data={
                     delivery.lines.get().id: {
@@ -247,22 +248,9 @@ class ReceivingFlowTests(TestCase):
         delivery = Delivery.objects.get()
         self.assertEqual(delivery.status, Delivery.Status.PENDING_INSPECTION)
         self.assertEqual(StockBalance.objects.count(), 0)
-        self.assertEqual(
-            self.client.get(
-                reverse("receiving:inspect", args=[delivery.public_id])
-            ).status_code,
-            403,
-        )
-
-        self.client.logout()
         self.client.login(username="stockroomlead", password="test-pass")
-        self.assertEqual(self.client.get(reverse("receiving:home")).status_code, 200)
-        self.assertEqual(
-            self.client.get(
-                reverse("receiving:create", args=[self.po.public_id])
-            ).status_code,
-            403,
-        )
+        self.assertEqual(self.client.get(reverse("receiving:inspect", args=[delivery.public_id])).status_code, 403)
+        self.client.login(username="store", password="test-pass")
         response = self.client.get(
             reverse("receiving:inspect", args=[delivery.public_id])
         )
@@ -302,6 +290,7 @@ class ReceivingFlowTests(TestCase):
             self.client.get(reverse("receiving:home")).status_code, 403
         )
 
+    @override_settings(SAI_DELIVERY_ACK_TENANTS=("test",))
     def test_requestor_scoped_delivery_acceptance(self):
         delivery = self._record()
         self._inspect(delivery)
@@ -341,6 +330,7 @@ class ReceivingFlowTests(TestCase):
             delivery.reference,
         )
 
+    @override_settings(SAI_DELIVERY_ACK_TENANTS=("test",))
     def test_requestor_can_dispute_delivery_condition(self):
         delivery = self._record()
         self._inspect(delivery)
@@ -361,6 +351,7 @@ class ReceivingFlowTests(TestCase):
             ).exists()
         )
 
+    @override_settings(SAI_DELIVERY_ACK_TENANTS=("test",))
     def test_requestor_cannot_accept_before_inspection(self):
         delivery = self._record()
         self.client.login(username="requestor", password="test-pass")

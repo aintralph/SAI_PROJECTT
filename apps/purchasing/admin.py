@@ -1,20 +1,22 @@
 from django.contrib import admin
 
+from common.admin_site import WorkflowInline, WorkflowRecordAdmin
+
 from .models import POApproval, PurchaseOrder, PurchaseOrderLine
 
 
-class PurchaseOrderLineInline(admin.TabularInline):
+class PurchaseOrderLineInline(WorkflowInline):
     model = PurchaseOrderLine
     extra = 0
 
 
-class POApprovalInline(admin.TabularInline):
+class POApprovalInline(WorkflowInline):
     model = POApproval
     extra = 0
 
 
 @admin.register(PurchaseOrder)
-class PurchaseOrderAdmin(admin.ModelAdmin):
+class PurchaseOrderAdmin(WorkflowRecordAdmin):
     list_display = (
         "reference",
         "supplier",

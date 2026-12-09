@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from apps.catalog.models import Material, Supplier
@@ -37,6 +37,7 @@ from apps.workflow.models import WorkflowTask
 User = get_user_model()
 
 
+@override_settings(SAI_STRATEGIC_PO_LIMITS={"test": {"PHP": "100000"}})
 class InvoicingFlowTests(TestCase):
     def setUp(self):
         self.tenant = Tenant.objects.create(code="test", name="Test Tenant")
@@ -121,7 +122,7 @@ class InvoicingFlowTests(TestCase):
             lines_data={self.po_line.id: {"received": "4"}},
         )
         self.delivery = inspect_delivery(
-            actor=self.stockroom_lead,
+            actor=self.store,
             delivery=self.delivery,
             lines_data={
                 self.delivery.lines.get().id: {
@@ -159,6 +160,10 @@ class InvoicingFlowTests(TestCase):
         )
 
     def test_full_invoice_to_payment_flow(self):
+        with self.settings(SAI_PAYMENT_OFFICERS={"test": [self.finance.pk]}):
+            self._verified_payment_flow()
+
+    def _verified_payment_flow(self):
         invoice = self._log()
         self.assertEqual(invoice.status, Invoice.Status.LOGGED)
         self.assertTrue(
@@ -351,3 +356,63 @@ class InvoicingFlowTests(TestCase):
         self.assertEqual(response.status_code, 302)
         invoice.refresh_from_db()
         self.assertEqual(invoice.status, Invoice.Status.MATCHED)
+
+    def test_finance_authority_and_intake_history_are_role_scoped(self):
+        invoice = self._log(invoice_number="INV-SCOPE")
+        invoice = hand_off_invoice(actor=self.intake, invoice=invoice)
+        match_invoice(actor=self.finance, invoice=invoice)
+        self.client.login(username="finance", password="test-pass")
+        self.assertNotContains(self.client.get(invoice.get_absolute_url()), "Approve for payment")
+        self.client.post(reverse("invoicing:action", args=[invoice.public_id]), {"action": "approve_payment"})
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, Invoice.Status.MATCHED)
+
+        with self.settings(SAI_PAYMENT_OFFICERS={self.tenant.code: (self.finance.pk,)}):
+            self.assertContains(self.client.get(invoice.get_absolute_url()), "Approve for payment")
+            invoice = approve_invoice_for_payment(
+                actor=self.finance, invoice=invoice, note="Internal Finance decision"
+            )
+            record_payment(
+                actor=self.finance, invoice=invoice, amount=invoice.amount, reference="PRIVATE-REF"
+            )
+        self.client.login(username="intake", password="test-pass")
+        response = self.client.get(invoice.get_absolute_url())
+        for text in ("Match history", "PRIVATE-REF", "Internal Finance decision"):
+            self.assertNotContains(response, text)
+
+    def test_invoice_reference_views_require_an_accepted_receipt(self):
+        self.client.login(username="intake", password="test-pass")
+        self.assertContains(
+            self.client.get(reverse("invoicing:create")), self.delivery.reference
+        )
+        self.assertEqual(self.client.get(self.delivery.get_absolute_url()).status_code, 200)
+
+        self.delivery.status = self.delivery.Status.PENDING_INSPECTION
+        self.delivery.save(update_fields=["status"])
+        self.assertNotContains(
+            self.client.get(reverse("invoicing:create")), self.delivery.reference
+        )
+        self.assertEqual(self.client.get(self.delivery.get_absolute_url()).status_code, 403)
+        with self.assertRaisesMessage(ValidationError, "Choose an accepted receipt."):
+            self._log(invoice_number="INV-PENDING")
+
+    def test_intake_and_finance_open_different_queues(self):
+        invoice = self._log(invoice_number="INV-HANDOFF")
+        url = reverse("invoicing:home")
+        self.client.login(username="intake", password="test-pass")
+        intake = self.client.get(url)
+        self.assertContains(intake, "INV-HANDOFF")
+        self.assertContains(intake, "Prepare handoff")
+        self.assertNotContains(intake, "Review queue")
+
+        self.client.login(username="finance", password="test-pass")
+        finance = self.client.get(url)
+        self.assertContains(finance, "<h1>Invoice review</h1>", html=True)
+        self.assertNotContains(finance, "INV-HANDOFF")
+        self.assertNotContains(finance, "Log invoice")
+        hand_off_invoice(actor=self.intake, invoice=invoice)
+        self.assertContains(self.client.get(url), "INV-HANDOFF")
+
+        self.client.login(username="intake", password="test-pass")
+        self.assertNotContains(self.client.get(url), "INV-HANDOFF")
+        self.assertContains(self.client.get(url, {"view": "all"}), "INV-HANDOFF")

@@ -1,10 +1,12 @@
 from django.contrib import admin
 
+from common.admin_site import WorkflowRecordAdmin
+
 from .models import Invoice, InvoiceMatch, Payment
 
 
 @admin.register(Invoice)
-class InvoiceAdmin(admin.ModelAdmin):
+class InvoiceAdmin(WorkflowRecordAdmin):
     list_display = (
         "reference",
         "invoice_number",
@@ -20,7 +22,8 @@ class InvoiceAdmin(admin.ModelAdmin):
 
 
 @admin.register(InvoiceMatch)
-class InvoiceMatchAdmin(admin.ModelAdmin):
+class InvoiceMatchAdmin(WorkflowRecordAdmin):
+    tenant_lookup = "invoice__tenant_id"
     list_display = (
         "invoice",
         "result",
@@ -35,7 +38,8 @@ class InvoiceMatchAdmin(admin.ModelAdmin):
 
 
 @admin.register(Payment)
-class PaymentAdmin(admin.ModelAdmin):
+class PaymentAdmin(WorkflowRecordAdmin):
+    tenant_lookup = "invoice__tenant_id"
     list_display = (
         "invoice",
         "reference",

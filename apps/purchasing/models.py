@@ -24,6 +24,12 @@ class PurchaseOrder(BaseModel):
         CLOSED = "closed", "Closed"
         CANCELLED = "cancelled", "Cancelled"
 
+    RECEIVING_STATUSES = (Status.SENT, Status.CONFIRMED, Status.PARTIALLY_RECEIVED)
+    APPROVED_STATUSES = (
+        Status.APPROVED, Status.SENT, Status.CONFIRMED, Status.PARTIALLY_RECEIVED,
+        Status.RECEIVED, Status.CLOSED,
+    )
+
     tenant = models.ForeignKey(
         "identity.Tenant", on_delete=models.CASCADE, related_name="purchase_orders"
     )

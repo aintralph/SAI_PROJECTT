@@ -24,8 +24,7 @@ class StockUrgencyForm(forms.Form):
         label="Urgent requirement?",
         widget=forms.RadioSelect,
         help_text=(
-            "Urgent stockroom requests bypass approvals and go "
-            "directly to Purchasing."
+            "Priority replenishment requests follow the requisition approval process."
         ),
     )
     note = forms.CharField(

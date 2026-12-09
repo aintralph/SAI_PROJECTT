@@ -43,13 +43,24 @@ class RFQForm(forms.ModelForm):
             field.widget.attrs.setdefault("class", "input")
 
 
+class QuotationSupplierField(forms.ModelChoiceField):
+    def label_from_instance(self, supplier):
+        return f"{supplier.name} · {supplier.code}"
+
+
 class QuotationForm(forms.Form):
-    supplier = forms.ModelChoiceField(
+    supplier = QuotationSupplierField(
         queryset=Supplier.objects.none(),
         label="Supplier",
+        widget=forms.Select(attrs={"class": "input entity-picker-native"}),
         empty_label="— choose a supplier —",
     )
-    reference = forms.CharField(max_length=60, label="Quotation reference")
+    reference = forms.CharField(
+        max_length=60,
+        label="Supplier quotation reference",
+        help_text="Copy the reference exactly as it appears on the supplier’s quote. Formats vary.",
+        widget=forms.TextInput(attrs={"placeholder": "e.g. ABC-QTN-2026-0148"}),
+    )
     currency = forms.CharField(
         max_length=3, initial="PHP", widget=forms.TextInput(attrs={"spellcheck": "false"})
     )
@@ -65,7 +76,7 @@ class QuotationForm(forms.Form):
         if tenant is not None:
             suppliers = Supplier.objects.filter(
                 tenant=tenant, is_active=True
-            ).order_by("name")
+            ).order_by("name", "code")
             self.fields["supplier"].queryset = suppliers
             self.initial.setdefault("currency", tenant.default_currency or "PHP")
             if not self.is_bound and "supplier" not in self.initial:
@@ -95,19 +106,10 @@ class QuotationLineForm(forms.Form):
         required=False,
         widget=forms.NumberInput(attrs={"class": "input", "inputmode": "numeric"}),
     )
-    is_compliant = forms.BooleanField(
-        label="Meets specification", required=False, initial=True
-    )
     warranty = forms.CharField(
         max_length=160,
         required=False,
-        widget=forms.TextInput(attrs={"class": "input", "data-ai-writing": "Warranty terms"}),
-    )
-    notes = forms.CharField(
-        label="Line notes",
-        max_length=255,
-        required=False,
-        widget=forms.TextInput(attrs={"class": "input", "data-ai-writing": "Quotation line notes"}),
+        widget=forms.TextInput(attrs={"class": "input", "placeholder": "Supplier-stated warranty"}),
     )
 
     def add_prefix(self, field_name):

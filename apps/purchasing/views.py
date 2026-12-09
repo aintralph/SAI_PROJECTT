@@ -4,14 +4,19 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from apps.receiving.models import Delivery
 from common.access import (
-    CAP_VIEW_PO_REFERENCE,
-    CAP_VIEW_RECEIPT_REFERENCE,
+    ROLE_SITE_LEAD,
+    ROLE_STRATEGIC_LEAD,
     can_approve_po,
     can_manage_po,
     can_record_delivery,
+    can_view_purchase_order,
     can_view_purchasing,
-    user_capabilities,
+    can_view_receiving,
+    can_view_requisition,
+    po_approval_queue,
+    primary_role,
 )
 
 from .models import PurchaseOrder
@@ -30,17 +35,8 @@ def _tenant(request):
     return profile.tenant
 
 
-def _can_view_po_module(user):
-    caps = user_capabilities(user)
-    return (
-        can_view_purchasing(user)
-        or CAP_VIEW_PO_REFERENCE in caps
-        or CAP_VIEW_RECEIPT_REFERENCE in caps
-    )
-
-
 def _require_po_view(user):
-    if not _can_view_po_module(user):
+    if not can_view_purchasing(user):
         raise PermissionDenied("Purchasing access is required.")
 
 
@@ -54,13 +50,33 @@ def po_list(request):
         .select_related("supplier", "requisition", "site")
         .order_by("-created_at")
     )
-    if status:
-        queryset = queryset.filter(status=status)
+    role = primary_role(request.user)
+    review_workspace = role in {ROLE_SITE_LEAD, ROLE_STRATEGIC_LEAD}
+    authority_queue = role == ROLE_STRATEGIC_LEAD and request.GET.get("queue") == "authority"
+    show_history = not review_workspace or request.GET.get("view") == "all" or bool(status)
+    heading = "Purchase orders"
+    if role == ROLE_SITE_LEAD:
+        heading = "PO endorsements"
+    elif role == ROLE_STRATEGIC_LEAD:
+        heading = "PO approvals"
+    if authority_queue:
+        eligible = po_approval_queue(request.user, queryset)
+        queryset = queryset.filter(status=PurchaseOrder.Status.PENDING_STRATEGIC_LEAD).exclude(
+            pk__in=eligible.values("pk")
+        )
+        section = "Awaiting confirmed authority"
+    elif show_history:
+        if status:
+            queryset = queryset.filter(status=status)
+        section = "PO history"
+    else:
+        queryset = po_approval_queue(request.user, queryset)
+        section = "Ready to endorse" if role == ROLE_SITE_LEAD else "Ready for decision"
     can_manage = can_manage_po(request.user)
     items = list(queryset[:200])
     for po in items:
         if can_approve_po(request.user, po):
-            po.action_label = "Review"
+            po.action_label = "Review endorsement" if role == ROLE_SITE_LEAD else "Review PO"
         elif can_manage and po.status == PurchaseOrder.Status.APPROVED:
             po.action_label = "Send"
         elif can_manage and po.status == PurchaseOrder.Status.SENT:
@@ -72,6 +88,11 @@ def po_list(request):
         "purchasing/list.html",
         {
             "purchase_orders": items,
+            "heading": heading,
+            "section": section,
+            "review_workspace": review_workspace,
+            "show_history": show_history,
+            "authority_queue": authority_queue,
             "statuses": PurchaseOrder.Status.choices,
             "selected_status": status,
             "can_manage_po": can_manage,
@@ -81,11 +102,10 @@ def po_list(request):
 
 @login_required
 def po_detail(request, public_id):
-    _require_po_view(request.user)
     tenant = _tenant(request)
     po = get_object_or_404(
         PurchaseOrder.objects.select_related(
-            "supplier", "requisition", "site", "award", "award__quotation"
+            "supplier", "requisition", "site", "award__rfq", "award__quotation"
         ).prefetch_related(
             "lines__material",
             "approvals__approver",
@@ -94,11 +114,17 @@ def po_detail(request, public_id):
         public_id=public_id,
         tenant=tenant,
     )
+    if not can_view_purchase_order(request.user, po):
+        raise PermissionDenied("Purchase order access is required.")
+    deliveries = po.deliveries.select_related("warehouse").order_by("-received_at")
+    if not can_view_receiving(request.user):
+        deliveries = deliveries.filter(status__in=Delivery.ACCEPTED_STATUSES)
     return render(
         request,
         "purchasing/detail.html",
         {
             "po": po,
+            "can_open_requisition": can_view_requisition(request.user, po.requisition),
             "can_approve": can_approve_po(request.user, po),
             "can_review_po": can_approve_po(request.user, po)
             and po.status == PurchaseOrder.Status.PENDING_SITE_LEAD,
@@ -116,10 +142,8 @@ def po_detail(request, public_id):
                 PurchaseOrder.Status.CONFIRMED,
                 PurchaseOrder.Status.PARTIALLY_RECEIVED,
             },
-            "current_approval": po.current_approval,
-            "deliveries": po.deliveries.select_related("warehouse").order_by(
-                "-received_at"
-            ),
+            "show_approvals": can_view_purchasing(request.user),
+            "deliveries": deliveries,
         },
     )
 

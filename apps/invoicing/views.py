@@ -9,12 +9,16 @@ from django.views.decorators.http import require_POST
 
 from apps.purchasing.models import PurchaseOrder
 from common.access import (
+    CAP_VIEW_OPERATIONS,
     can_approve_payment,
     can_manage_invoice,
     can_record_payment,
     can_review_finance,
+    can_view_delivery,
     can_view_invoice,
+    can_view_purchase_order,
     can_view_invoicing,
+    has_capability,
 )
 
 from .forms import InvoiceForm
@@ -55,36 +59,35 @@ def invoice_home(request):
         .select_related("supplier", "purchase_order", "logged_by")
         .order_by("-created_at")
     )
+    intake = can_manage_invoice(request.user)
+    finance = can_review_finance(request.user)
+    show_history = not (intake or finance) or request.GET.get("view") == "all"
+    if finance:
+        invoices = invoices.exclude(status=Invoice.Status.LOGGED)
     if status:
         invoices = invoices.filter(status=status)
+        show_history = True
+    elif not show_history:
+        if intake:
+            invoices = invoices.filter(status=Invoice.Status.LOGGED)
+        else:
+            invoices = invoices.filter(status__in=Invoice.REVIEW_STATUSES)
+    heading = "Invoice intake" if intake else "Invoice review" if finance else "Invoice records"
+    section = "Invoice history" if show_history else "Awaiting handoff" if intake else "Finance review queue"
     return render(
         request,
         "invoicing/home.html",
         {
             "invoices": invoices[:200],
-            "statuses": Invoice.Status.choices,
+            "statuses": [choice for choice in Invoice.Status.choices if not finance or choice[0] != Invoice.Status.LOGGED],
             "selected_status": status,
-            "can_intake": can_manage_invoice(request.user),
-            "can_finance": can_review_finance(request.user),
-            "can_approve_payment": can_approve_payment(request.user),
+            "can_intake": intake,
+            "can_finance": finance,
             "can_record_payment": can_record_payment(request.user),
-            "queues": {
-                "intake": Invoice.objects.filter(
-                    tenant=tenant, status=Invoice.Status.LOGGED
-                ).count(),
-                "review": Invoice.objects.filter(
-                    tenant=tenant,
-                    status__in=[
-                        Invoice.Status.HANDED_OFF,
-                        Invoice.Status.UNDER_REVIEW,
-                        Invoice.Status.DISPUTED,
-                        Invoice.Status.ON_HOLD,
-                    ],
-                ).count(),
-                "payment": Invoice.objects.filter(
-                    tenant=tenant, status=Invoice.Status.APPROVED_FOR_PAYMENT
-                ).count(),
-            },
+            "can_approve_payment": can_approve_payment(request.user),
+            "heading": heading,
+            "section": section,
+            "show_history": show_history,
         },
     )
 
@@ -135,6 +138,10 @@ def invoice_create(request):
 def invoice_detail(request, public_id):
     _require_view(request.user)
     tenant = _tenant(request)
+    finance_history = can_review_finance(request.user) or has_capability(
+        request.user, CAP_VIEW_OPERATIONS
+    )
+    history_relations = ("matches__computed_by", "payments__recorded_by") if finance_history else ()
     invoice = get_object_or_404(
         Invoice.objects.select_related(
             "supplier",
@@ -146,8 +153,7 @@ def invoice_detail(request, public_id):
             "reviewed_by",
             "approved_for_payment_by",
         ).prefetch_related(
-            "matches__computed_by",
-            "payments__recorded_by",
+            *history_relations,
             "purchase_order__lines__material",
             "delivery__lines__purchase_order_line",
         ),
@@ -186,11 +192,12 @@ def invoice_detail(request, public_id):
             and invoice.status
             not in {Invoice.Status.PAID, Invoice.Status.CANCELLED},
             "can_release": finance and invoice.status == Invoice.Status.ON_HOLD,
-            "can_cancel": intake
-            and invoice.status
-            not in {Invoice.Status.PAID, Invoice.Status.CANCELLED},
-            "payment_balance": invoice.amount
-            - sum((p.amount for p in invoice.payments.all()), Decimal("0")),
+            "can_cancel": intake and invoice.status == Invoice.Status.LOGGED,
+            "finance_history": finance_history,
+            # Older rows combine Finance and intake notes in one field.
+            "can_open_po": can_view_purchase_order(request.user, invoice.purchase_order),
+            "can_open_receipt": can_view_delivery(request.user, invoice.delivery),
+            "show_invoice_remarks": finance_history or invoice.handed_off_at is None,
             "today": timezone.localdate(),
         },
     )

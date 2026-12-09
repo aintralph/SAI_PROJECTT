@@ -91,6 +91,7 @@
     <section class="panel mt">
       <div class="panel-head"><h2>Actions</h2></div>
       <div class="panel-body stack-sm">
+        {% if can_submit or can_approve or can_cancel %}
         <form method="post" action="{% url 'requisitions:action' requisition.public_id %}" class="stack-sm">
           {% csrf_token %}
           <div class="field">
@@ -111,6 +112,7 @@
             {% endif %}
           </div>
         </form>
+        {% endif %}
         {% if requisition.decision_note %}
           <p class="note">Last decision note: {{ requisition.decision_note }}</p>
         {% endif %}
