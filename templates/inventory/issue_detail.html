@@ -7,7 +7,9 @@
   <div class="actions"><span class="badge badge-neutral">{{ issue.get_status_display }}</span></div>
 </div>
 
-<div class="cols">
+<div class="cols" data-ai-context-material="{{ issue.material.code }} - {{ issue.material.name }}"
+     data-ai-context-quantity="{{ issue.quantity|clean_number }} {{ issue.unit }} requested"
+     data-ai-context-requisition="{{ issue.requisition.reference }}">
   <div class="stack">
     <section class="panel">
       <div class="panel-head"><h2>Issue details</h2></div>
@@ -61,7 +63,7 @@
             {% csrf_token %}
             <div class="field">
               <label for="note">Note</label>
-              <textarea class="input" id="note" name="note" rows="2"></textarea>
+              <textarea class="input" id="note" name="note" rows="2" data-ai-writing="Stock issue acceptance or dispute note"></textarea>
             </div>
             <div class="actions">
               <button class="btn" type="submit" name="action" value="acknowledge">Accept issue</button>
@@ -81,7 +83,7 @@
             <input type="hidden" name="action" value="resolve">
             <div class="field">
               <label for="resolution">Resolution</label>
-              <textarea class="input" id="resolution" name="note" rows="3" required></textarea>
+              <textarea class="input" id="resolution" name="note" rows="3" data-ai-writing="Stock issue resolution" required></textarea>
             </div>
             <button class="btn" type="submit">Record resolution</button>
           </form>

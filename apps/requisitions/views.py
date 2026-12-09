@@ -1,5 +1,6 @@
 from decimal import Decimal
 import json
+import re
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -63,11 +64,12 @@ def _tenant(request):
 def requisition_list(request):
     _require_requisition_access(request.user)
     tenant = _tenant(request)
-    queryset = (
-        Requisition.objects.filter(tenant=tenant)
-        .select_related("requester")
-        .prefetch_related("lines")
-        .annotate(
+    is_odm = can_approve_requisition(request.user)
+    queryset = Requisition.objects.filter(tenant=tenant).select_related("requester")
+    if is_odm:
+        queryset = queryset.order_by("-created_at", "-pk")
+    else:
+        queryset = queryset.annotate(
             urgency_rank=Case(
                 When(
                     is_urgent=True,
@@ -78,23 +80,13 @@ def requisition_list(request):
                 default=Value(2),
                 output_field=IntegerField(),
             )
-        )
-        .order_by("urgency_rank", "-created_at")
-    )
+        ).order_by("urgency_rank", "-created_at")
     capabilities = user_capabilities(request.user)
     if not (
         CAP_VIEW_ALL_REQUISITIONS in capabilities
         or CAP_VIEW_OPERATIONS in capabilities
     ):
         queryset = queryset.filter(requester=request.user)
-    is_odm = can_approve_requisition(request.user)
-    if is_odm:
-        queryset = queryset.filter(
-            status__in=[
-                Requisition.Status.SUBMITTED,
-                Requisition.Status.IN_REVIEW,
-            ]
-        )
     status = request.GET.get("status", "").strip()
     query = request.GET.get("q", "").strip()
     if status:
@@ -109,28 +101,21 @@ def requisition_list(request):
             | Q(lines__material__name__icontains=query)
             | Q(lines__material__code__icontains=query)
         ).distinct()
-    if is_odm:
-        statuses = [(Requisition.Status.SUBMITTED, "Open")]
-    else:
-        statuses = Requisition.Status.choices
-    can_source = CAP_MANAGE_SOURCING in capabilities
     items = list(queryset[:200])
-    for req in items:
-        if is_odm:
-            req.action_label = "Review"
-        elif can_source and req.status in {
-            Requisition.Status.APPROVED,
-            Requisition.Status.URGENT,
-        }:
-            req.action_label = "Source"
-        else:
-            req.action_label = "View"
+    if not is_odm:
+        can_source = CAP_MANAGE_SOURCING in capabilities
+        for req in items:
+            can_source_request = can_source and req.status in {
+                Requisition.Status.APPROVED,
+                Requisition.Status.URGENT,
+            }
+            req.action_label = "Source" if can_source_request else "View"
     return render(
         request,
         "requisitions/list.html",
         {
             "requisitions": items,
-            "statuses": statuses,
+            "statuses": Requisition.Status.choices,
             "selected_status": status,
             "query": query,
             "is_odm": is_odm,
@@ -306,11 +291,46 @@ def requisition_action(request, public_id):
     return redirect(requisition)
 
 
+def _ai_lines_with_catalog(tenant, lines):
+    selected = []
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        material_id = None
+        if line.get("item_type") != "non_standard" and line.get("material_id"):
+            value = str(line["material_id"])
+            if not re.fullmatch(r"[0-9]{1,19}", value) or not 0 < int(value) < 2**63:
+                raise ValidationError("Select an available catalog material.")
+            material_id = int(value)
+        selected.append((line, material_id))
+
+    materials = Material.objects.filter(
+        tenant=tenant, is_active=True, is_non_standard=False,
+    ).in_bulk({material_id for _, material_id in selected if material_id is not None})
+    result = []
+    for line, material_id in selected:
+        context = {**line, "catalog_description": ""}
+        if material_id is not None:
+            material = materials.get(material_id)
+            if material is None:
+                raise ValidationError("Select an available catalog material.")
+            context.update(
+                name=material.name,
+                code=material.code,
+                item=str(material),
+                unit=material.unit,
+                description="",
+                catalog_description=material.description,
+            )
+        result.append(context)
+    return result
+
+
 @login_required
 @require_POST
 def api_justification_draft(request):
     _require_requisition_create(request.user)
-    _tenant(request)
+    tenant = _tenant(request)
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -323,11 +343,13 @@ def api_justification_draft(request):
         lines = []
     try:
         justification, provider = draft_justification(
-            lines=lines,
+            lines=_ai_lines_with_catalog(tenant, lines[:25]),
             urgency=str(payload.get("urgency") or "no"),
             needed_by=str(payload.get("needed_by") or ""),
             current=str(payload.get("current") or ""),
         )
+    except ValidationError as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
     except AIProviderError as exc:
         return JsonResponse({"error": str(exc)}, status=502)
     return JsonResponse(
@@ -339,7 +361,7 @@ def api_justification_draft(request):
 @require_POST
 def api_spec_draft(request):
     _require_requisition_create(request.user)
-    _tenant(request)
+    tenant = _tenant(request)
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -348,16 +370,19 @@ def api_spec_draft(request):
         return JsonResponse({"error": "Invalid request."}, status=400)
 
     try:
+        (line,) = _ai_lines_with_catalog(tenant, [payload])
         specification, provider = draft_specification(
-            item_name=str(payload.get("name") or ""),
-            item_code=str(payload.get("code") or ""),
-            item_type=str(payload.get("item_type") or "standard"),
-            unit=str(payload.get("unit") or ""),
-            description=str(payload.get("description") or ""),
-            quantity=str(payload.get("quantity") or ""),
-            estimated_unit_price=str(payload.get("estimated_unit_price") or ""),
+            item_name=str(line.get("name") or ""),
+            item_code=str(line.get("code") or ""),
+            item_type=str(line.get("item_type") or "standard"),
+            unit=str(line.get("unit") or ""),
+            description=str(line.get("description") or ""),
+            catalog_description=line["catalog_description"],
+            quantity=str(line.get("quantity") or ""),
             current=str(payload.get("current") or ""),
         )
+    except ValidationError as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
     except AIProviderError as exc:
         return JsonResponse({"error": str(exc)}, status=502)
     return JsonResponse(

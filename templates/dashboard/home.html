@@ -10,9 +10,21 @@
 </div>
 
 <div class="kpi-grid">
-  <div class="kpi"><span>{{ kpi_labels.first|default:"Open requisitions" }}</span><strong>{{ stats.open_requisitions }}</strong></div>
-  <div class="kpi"><span>{{ kpi_labels.second|default:"Approved requisitions" }}</span><strong>{{ stats.approved_requisitions }}</strong></div>
-  <div class="kpi"><span>{{ kpi_labels.third|default:"My tasks" }}</span><strong>{{ stats.my_tasks }}</strong></div>
+  <div class="kpi kpi-open">
+    <span class="kpi-label">{{ kpi_labels.first|default:"Open requisitions" }}</span>
+    <strong>{{ stats.open_requisitions }}</strong>
+    {% include "partials/icon-tile.html" with icon="request" tone="blue" only %}
+  </div>
+  <div class="kpi kpi-approved">
+    <span class="kpi-label">{{ kpi_labels.second|default:"Approved requisitions" }}</span>
+    <strong>{{ stats.approved_requisitions }}</strong>
+    {% include "partials/icon-tile.html" with icon="approved" tone="green" only %}
+  </div>
+  <div class="kpi kpi-tasks">
+    <span class="kpi-label">{{ kpi_labels.third|default:"My tasks" }}</span>
+    <strong>{{ stats.my_tasks }}</strong>
+    {% include "partials/icon-tile.html" with icon="tasks" tone="amber" only %}
+  </div>
 </div>
 
 <div class="cols">
@@ -27,6 +39,9 @@
             <a class="count" href="{% url 'requisitions:list' %}">View all</a>
           {% endif %}
         </div>
+        {% if is_odm %}
+          {% include "requisitions/partials/recent_table.html" with requisitions=recent empty_title="No requisitions yet" only %}
+        {% else %}
         <div class="table-scroll">
           <table>
             <thead><tr><th>Reference</th><th>Requester</th><th>Status</th><th>Created</th></tr></thead>
@@ -44,6 +59,7 @@
             </tbody>
           </table>
         </div>
+        {% endif %}
       </section>
     {% else %}
       <section class="panel">
@@ -98,7 +114,7 @@
       <div class="panel-head"><h2>Quick actions</h2></div>
       <div class="panel-body stack-sm">
         {% if can_create_requisition %}
-          <a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>
+          <a class="btn btn-primary" href="{% url 'requisitions:create' %}">New requisition</a>
         {% endif %}
         <a class="btn btn-ghost" href="{% url 'workflow:tasks' %}">Open my tasks</a>
       </div>

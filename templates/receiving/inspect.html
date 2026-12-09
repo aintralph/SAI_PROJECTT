@@ -5,7 +5,9 @@
 <div class="page-head">
   <div><h1>Inspect delivery</h1><p>{{ delivery.reference }} · {{ delivery.purchase_order.reference }} · {{ delivery.supplier.name }}</p></div>
 </div>
-<form method="post" class="stack">
+<form method="post" class="stack" data-ai-context-delivery="{{ delivery.reference }}"
+      data-ai-context-purchase-order="{{ delivery.purchase_order.reference }}"
+      data-ai-context-supplier="{{ delivery.supplier.name }}" data-ai-context-warehouse="{{ delivery.warehouse.name }}">
   {% csrf_token %}
   <section class="panel">
     <div class="panel-head"><h2>Inspection</h2><span class="count">Accepted stock will be posted after this step</span></div>
@@ -14,13 +16,14 @@
         <thead><tr><th>Item</th><th>Received</th><th>Accepted</th><th>Rejected</th><th>Rejection reason</th><th>Notes</th></tr></thead>
         <tbody>
           {% for line in lines %}
-            <tr>
+            <tr data-ai-context-material="{{ line.purchase_order_line.description }}"
+                data-ai-context-quantity="{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }} received">
               <td>{{ line.purchase_order_line.description }}<br><span class="muted">{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }} received</span></td>
               <td>{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }}</td>
               <td><input class="input" type="number" step="0.0001" min="0" name="accepted_{{ line.id }}" value="{{ line.quantity_received|clean_number }}"></td>
               <td><input class="input" type="number" step="0.0001" min="0" name="rejected_{{ line.id }}" value="0"></td>
-              <td><input class="input" type="text" name="reason_{{ line.id }}" placeholder="If rejected"></td>
-              <td><input class="input" type="text" name="notes_{{ line.id }}" placeholder="Optional"></td>
+              <td><input class="input" type="text" name="reason_{{ line.id }}" placeholder="If rejected" data-ai-writing="Inspection rejection reason"></td>
+              <td><input class="input" type="text" name="notes_{{ line.id }}" placeholder="Optional" data-ai-writing="Inspection line notes"></td>
             </tr>
           {% endfor %}
         </tbody>
@@ -30,7 +33,7 @@
   <section class="panel">
     <div class="panel-head"><h2>Inspection notes</h2></div>
     <div class="panel-body">
-      <textarea class="input" name="notes" rows="3" placeholder="Quantity, condition, specification, batch/expiry or PO conformity notes"></textarea>
+      <textarea class="input" name="notes" rows="3" placeholder="Quantity, condition, specification, batch/expiry or PO conformity notes" data-ai-writing="Overall inspection notes"></textarea>
     </div>
   </section>
   <div class="form-actions">

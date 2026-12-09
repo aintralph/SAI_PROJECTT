@@ -21,6 +21,7 @@
   const specAiUrl = form.dataset.specAiUrl || "";
   const justificationAiUrl = form.dataset.justificationAiUrl || "";
   const justification = form.querySelector('[name="justification"]');
+  const justificationButton = form.querySelector("[data-ai-justification]");
   const justificationField = form.querySelector("[data-justification-field]");
   const justificationStatus = form.querySelector(
     "[data-justification-ai-status]",
@@ -40,6 +41,14 @@
   const allRows = () => Array.from(list.querySelectorAll("[data-line-form]"));
   const visibleRows = () => allRows().filter((row) => !row.hidden);
   const rowField = (row, name) => row.querySelector(`[name$="-${name}"]`);
+
+  const updateSpecificationButton = (row) => {
+    const button = row.querySelector("[data-ai-spec]");
+    if (!button || button.disabled) return;
+    button.textContent = rowField(row, "specification")?.value.trim()
+      ? "Refine with AI"
+      : "Draft with AI";
+  };
 
   const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const indexPattern = new RegExp(`(${escapedPrefix})-(?:\\d+|__prefix__)-`, "g");
@@ -139,6 +148,7 @@
     rows.forEach((row, index) => {
       const removeButton = row.querySelector("[data-remove-line]");
       if (removeButton) removeButton.disabled = !canRemove;
+      updateSpecificationButton(row);
 
       const quantity = Number(rowField(row, "quantity")?.value || 0);
       const price = Number(rowField(row, "estimated_unit_price")?.value || 0);
@@ -189,7 +199,8 @@
         ? rowField(row, "description")
         : rowField(row, "material");
     if (focusTarget) focusTarget.focus();
-    row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
   };
 
   const removeRow = (row) => {
@@ -242,33 +253,41 @@
     const status = row.querySelector("[data-ai-status]");
     if (!status) return;
     status.textContent = message;
-    status.hidden = !message;
     status.classList.toggle("is-error", Boolean(isError));
+  };
+
+  const lineContext = (row) => {
+    const type = rowField(row, "item_type")?.value;
+    const material = rowField(row, "material");
+    const materialId = type !== "non_standard" ? material?.value || "" : "";
+    const selected = materialId ? material.selectedOptions[0] : null;
+    const description = type === "non_standard"
+      ? rowField(row, "description")?.value.trim() || ""
+      : "";
+    const code = selected?.dataset.code || "";
+    const name = selected?.dataset.name || description;
+    return {
+      item_type: type,
+      material_id: materialId,
+      item: code && name ? `${code} - ${name}` : name,
+      name,
+      code,
+      description,
+      quantity: rowField(row, "quantity")?.value || "",
+      unit: rowField(row, "unit")?.value.trim() || "",
+    };
   };
 
   const draftSpecification = async (row, button) => {
     if (!specAiUrl) return;
     const specification = rowField(row, "specification");
     if (!specification) return;
-    const type = rowField(row, "item_type")?.value || "standard";
-    const selected = rowField(row, "material")?.selectedOptions?.[0];
-    const code =
-      type === "non_standard" ? "" : (selected?.dataset.code || "").trim();
-    const name =
-      type === "non_standard"
-        ? (rowField(row, "description")?.value || "").trim()
-        : (selected?.dataset.name || selected?.textContent || "").trim();
-    const description = (rowField(row, "description")?.value || "").trim();
-
-    if (!name && !description) {
-      setAiStatus(row, "Choose an item or describe it first.", true);
-      return;
-    }
-
-    const original = button.textContent;
+    const current = specification.value;
+    const refining = Boolean(current.trim());
+    const context = lineContext(row);
     button.disabled = true;
-    button.textContent = "Drafting...";
-    setAiStatus(row, "", false);
+    button.textContent = refining ? "Refining..." : "Drafting...";
+    setAiStatus(row, "");
     try {
       const response = await fetch(specAiUrl, {
         method: "POST",
@@ -277,90 +296,75 @@
           "X-CSRFToken": csrfToken,
           "X-Requested-With": "XMLHttpRequest",
         },
-        body: JSON.stringify({
-          name,
-          code,
-          item_type: type,
-          quantity: rowField(row, "quantity")?.value || "",
-          unit: rowField(row, "unit")?.value || "",
-          estimated_unit_price:
-            rowField(row, "estimated_unit_price")?.value || "",
-          description,
-          current: specification.value || "",
-        }),
+        body: JSON.stringify({ current, ...context }),
       });
-      let data = {};
-      try {
-        data = await response.json();
-      } catch (error) {
-        data = {};
+      const data = await response.json().catch(() => ({}));
+      if (
+        !response.ok ||
+        typeof data.specification !== "string" ||
+        !data.specification.trim()
+      ) {
+        throw new Error(data.error || "The AI could not update the specification.");
       }
-      if (!response.ok) {
-        throw new Error(data.error || "AI drafting failed.");
+      if (!row.isConnected || row.hidden) return;
+      if (
+        specification.value !== current ||
+        JSON.stringify(lineContext(row)) !== JSON.stringify(context)
+      ) {
+        setAiStatus(
+          row,
+          "The line changed while AI was working. Run it again to use your latest input.",
+        );
+        return;
       }
-      specification.value = data.specification || "";
+      specification.value = data.specification;
       specification.dispatchEvent(new Event("input", { bubbles: true }));
       setAiStatus(
         row,
-        data.provider ? `Drafted with ${data.provider}.` : "Drafted.",
-        false,
+        refining
+          ? "Specification refined. Review before submitting."
+          : "Draft added. Fill in any placeholders.",
       );
     } catch (error) {
-      setAiStatus(row, error.message || "AI drafting failed.", true);
+      setAiStatus(row, error.message || "The AI could not update the specification.", true);
     } finally {
       button.disabled = false;
-      button.textContent = original;
+      updateSpecificationButton(row);
     }
   };
 
   const setJustificationStatus = (message, isError = false) => {
     if (!justificationStatus) return;
     justificationStatus.textContent = message;
-    justificationStatus.hidden = !message;
     justificationStatus.classList.toggle("is-error", Boolean(isError));
+  };
+
+  const updateJustificationButton = () => {
+    if (!justificationButton || justificationButton.disabled) return;
+    justificationButton.textContent = justification?.value.trim()
+      ? "Refine with AI"
+      : "Draft with AI";
   };
 
   const collectLines = () =>
     visibleRows()
-      .map((row) => {
-        const type = rowField(row, "item_type")?.value;
-        const selected = rowField(row, "material")?.selectedOptions?.[0];
-        const code =
-          type === "non_standard"
-            ? ""
-            : (selected?.dataset.code || "").trim();
-        const name =
-          type === "non_standard"
-            ? (rowField(row, "description")?.value || "").trim()
-            : (selected?.dataset.name || selected?.textContent || "").trim();
-        return {
-          item: code && name ? `${code} - ${name}` : name,
-          item_code: code,
-          quantity: rowField(row, "quantity")?.value || "",
-          unit: (rowField(row, "unit")?.value || "").trim(),
-          estimated_unit_price: (
-            rowField(row, "estimated_unit_price")?.value || ""
-          ).trim(),
-          specification: (rowField(row, "specification")?.value || "").trim(),
-        };
-      })
-      .filter((line) => line.item || line.specification);
+      .map((row) => ({
+        ...lineContext(row),
+        specification: rowField(row, "specification")?.value.trim() || "",
+      }))
+      .filter((line) => line.item || line.material_id || line.specification || line.quantity)
+      .slice(0, 25);
 
   const draftJustification = async (button) => {
     if (!justificationAiUrl || !justification) return;
+    const current = justification.value;
+    const refining = Boolean(current.trim());
     const lines = collectLines();
-    if (lines.length === 0) {
-      setJustificationStatus(
-        "Add at least one item before drafting a justification.",
-        true,
-      );
-      return;
-    }
-
-    const original = button.textContent;
+    const neededBy = form.querySelector('[name="needed_by"]')?.value || "";
+    const payload = { current, lines, urgency: "yes", needed_by: neededBy };
     button.disabled = true;
-    button.textContent = "Refining...";
-    setJustificationStatus("", false);
+    button.textContent = refining ? "Refining..." : "Drafting...";
+    setJustificationStatus("");
     try {
       const response = await fetch(justificationAiUrl, {
         method: "POST",
@@ -369,36 +373,36 @@
           "X-CSRFToken": csrfToken,
           "X-Requested-With": "XMLHttpRequest",
         },
-        body: JSON.stringify({
-          lines,
-          urgency: isUrgent() ? "yes" : "no",
-          needed_by:
-            form.querySelector('[name="needed_by"]')?.value || "",
-          current: justification.value || "",
-        }),
+        body: JSON.stringify(payload),
       });
-      let data = {};
-      try {
-        data = await response.json();
-      } catch (error) {
-        data = {};
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || typeof data.justification !== "string" || !data.justification.trim()) {
+        throw new Error(data.error || "AI could not update the justification.");
       }
-      if (!response.ok) {
-        throw new Error(data.error || "AI drafting failed.");
+      if (
+        !isUrgent() ||
+        justification.value !== current ||
+        JSON.stringify(collectLines()) !== JSON.stringify(lines) ||
+        (form.querySelector('[name="needed_by"]')?.value || "") !== neededBy
+      ) {
+        setJustificationStatus("The request changed while AI was working. Run it again to use your latest input.");
+        return;
       }
-      justification.value = data.justification || "";
+      justification.value = data.justification;
       justification.dispatchEvent(new Event("input", { bubbles: true }));
       setJustificationStatus(
-        data.provider ? `Refined with ${data.provider}.` : "Refined.",
-        false,
+        refining ? "Justification refined. Review before submitting." : "Draft added. Fill in any placeholders.",
       );
     } catch (error) {
-      setJustificationStatus(error.message || "AI refinement failed.", true);
+      setJustificationStatus(error.message || "AI could not update the justification.", true);
     } finally {
       button.disabled = false;
-      button.textContent = original;
+      updateJustificationButton();
     }
   };
+
+  justification?.addEventListener("input", updateJustificationButton);
+  updateJustificationButton();
 
   list.addEventListener("change", (event) => {
     const row = event.target.closest("[data-line-form]");

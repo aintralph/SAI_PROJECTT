@@ -1,5 +1,7 @@
+import json
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -221,6 +223,292 @@ class RequisitionAccessTests(TestCase):
         dash_topbar_html = dash_req.content.decode().split("</header>")[0]
         self.assertNotIn(create_href, dash_topbar_html)
 
+    @patch("apps.requisitions.spec_ai.complete_json")
+    def test_specification_ai_uses_item_context_to_complete_short_text(self, complete):
+        self.client.force_login(self.requestor)
+        url = reverse("requisitions:api_spec_draft")
+        complete.return_value = (
+            {
+                "specification": "Premium-grade bearing assembly.",
+                "details_to_confirm": ["applicable grade or standard", "bearing type and fit dimensions"],
+            },
+            "test",
+        )
+        response = self.client.post(
+            url,
+            {"current": "premium grade", "name": "Bearing assembly", "code": "MAT-001"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["specification"],
+            "Premium-grade bearing assembly.\n\n"
+            "Confirm applicable grade or standard, bearing type and fit dimensions.",
+        )
+        system, payload = complete.call_args.args
+        self.assertIn("minimum detail needed", system)
+        self.assertEqual(
+            json.loads(payload),
+            {
+                "existing_specification": "premium grade",
+                "item": {"item_name": "Bearing assembly", "item_code": "MAT-001"},
+            },
+        )
+
+        current = "sealed bearing, bore 25.0000 mm and tolerance ±0.01 mm"
+        refined = "Sealed bearing with a 25.0000 mm bore and ±0.01 mm tolerance."
+        complete.return_value = ({"specification": refined, "details_to_confirm": []}, "test")
+
+        response = self.client.post(
+            url,
+            {"current": current, "name": "Bearing assembly", "estimated_unit_price": "100"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["specification"], refined)
+        _, payload = complete.call_args.args
+        self.assertEqual(
+            json.loads(payload),
+            {"existing_specification": current, "item": {"item_name": "Bearing assembly"}},
+        )
+
+        response = self.client.post(
+            url, {"current": current}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(
+            url,
+            {"current": " ", "name": "Bearing assembly", "code": "MAT-001"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        system, prompt = complete.call_args.args
+        self.assertIn("short square-bracket placeholder", system)
+        self.assertEqual(json.loads(prompt.split("\n\n", 1)[1])["item_code"], "MAT-001")
+
+    @patch("apps.requisitions.spec_ai.complete_json")
+    def test_specification_and_urgency_ai_can_draft_before_an_item_is_selected(self, complete):
+        self.client.force_login(self.requestor)
+        complete.return_value = (
+            {"specification": "[Item or material] with [required specification]."}, "test"
+        )
+        specification = self.client.post(
+            reverse("requisitions:api_spec_draft"), {}, content_type="application/json"
+        )
+        self.assertEqual(specification.status_code, 200)
+        self.assertIn("[Item or material]", specification.json()["specification"])
+        _, prompt = complete.call_args.args
+        self.assertEqual(json.loads(prompt.split("\n\n", 1)[1])["item_name"], "")
+
+        complete.return_value = (
+            {"justification": "Needed by 2026-12-15 for [business need]."}, "test"
+        )
+        justification = self.client.post(
+            reverse("requisitions:api_justification_draft"),
+            {"urgency": "yes", "needed_by": "2026-12-15"},
+            content_type="application/json",
+        )
+        self.assertEqual(justification.status_code, 200)
+        self.assertIn("[business need]", justification.json()["justification"])
+        _, prompt = complete.call_args.args
+        self.assertEqual(
+            json.loads(prompt.split("\n\n", 1)[1]),
+            {"lines": [], "urgency": "urgent", "needed_by": "2026-12-15"},
+        )
+
+    @patch("apps.requisitions.spec_ai.complete_json")
+    def test_urgency_ai_refines_typed_justification_without_items(self, complete):
+        self.client.force_login(self.requestor)
+        current = "Line 4 downtime started today."
+        complete.return_value = ({"justification": "Line 4 stopped operating today."}, "test")
+        response = self.client.post(
+            reverse("requisitions:api_justification_draft"),
+            {"current": current},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        _, prompt = complete.call_args.args
+        self.assertEqual(
+            json.loads(prompt.split("\n\n", 1)[1]),
+            {"existing_justification": current},
+        )
+
+        complete.return_value = (
+            {
+                "justification": "Bearings are needed to repair Line 4.",
+                "details_to_confirm": ["when Line 4 must restart"],
+            },
+            "test",
+        )
+        response = self.client.post(
+            reverse("requisitions:api_justification_draft"),
+            {"current": "Line 4 repair", "lines": [{"item": "Bearings"}], "needed_by": "2026-12-15"},
+            content_type="application/json",
+        )
+        self.assertEqual(
+            response.json()["justification"],
+            "Bearings are needed to repair Line 4.\n\nConfirm when Line 4 must restart.",
+        )
+        _, prompt = complete.call_args.args
+        self.assertEqual(
+            json.loads(prompt.split("\n\n", 1)[1]),
+            {
+                "existing_justification": "Line 4 repair",
+                "lines": [{"item": "Bearings"}],
+                "needed_by": "2026-12-15",
+            },
+        )
+
+    @patch("apps.requisitions.spec_ai.complete_json")
+    def test_requestor_ai_uses_selected_catalog_details_and_entered_line_values(self, complete):
+        self.client.force_login(self.requestor)
+        self.material.description = "Sealed bearing assembly with a 25 mm bore."
+        self.material.save(update_fields=["description"])
+        line = {
+            "material_id": str(self.material.pk),
+            "name": "Stale item label",
+            "unit": "kg",
+            "quantity": "2.5000",
+            "specification": "Nitrile seals",
+        }
+        complete.return_value = ({"specification": self.material.description}, "test")
+        response = self.client.post(
+            reverse("requisitions:api_spec_draft"), line, content_type="application/json"
+        )
+        self.assertEqual(response.json()["specification"], self.material.description)
+        _, prompt = complete.call_args.args
+        self.assertEqual(
+            json.loads(prompt.split("\n\n", 1)[1]),
+            {
+                "item_name": self.material.name,
+                "item_code": self.material.code,
+                "requester_description": "",
+                "catalog_description": self.material.description,
+                "item_type": "standard",
+                "quantity": "2.5",
+                "unit": "pc",
+            },
+        )
+
+        complete.return_value = ({"justification": "Needed by 2026-12-15."}, "test")
+        for current in ["", "Repair Line 4"]:
+            response = self.client.post(
+                reverse("requisitions:api_justification_draft"),
+                {"lines": [{**line, "quantity": "25e-1"}], "needed_by": "2026-12-15", "current": current},
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+            _, prompt = complete.call_args.args
+            context = json.loads(prompt.split("\n\n", 1)[1])
+            self.assertEqual(context["needed_by"], "2026-12-15")
+            self.assertEqual(context.get("existing_justification", ""), current)
+            self.assertEqual(
+                context["lines"],
+                [{
+                    "item": str(self.material),
+                    "quantity": "2.5",
+                    "unit": "pc",
+                    "specification": "Nitrile seals",
+                    "catalog_description": self.material.description,
+                }],
+            )
+
+    @patch("apps.requisitions.spec_ai.complete_json")
+    def test_requestor_ai_rejects_catalog_ids_outside_the_requestors_tenant(self, complete):
+        self.client.force_login(self.requestor)
+        other_tenant = Tenant.objects.create(code="other", name="Other tenant")
+        material = Material.objects.create(
+            tenant=other_tenant, code="MAT-001", name="Other tenant material"
+        )
+        line = {"material_id": str(material.pk)}
+        for endpoint, payload in [
+            ("api_spec_draft", line), ("api_justification_draft", {"lines": [line]}),
+        ]:
+            response = self.client.post(
+                reverse(f"requisitions:{endpoint}"), payload, content_type="application/json"
+            )
+            self.assertEqual(response.status_code, 400)
+        complete.assert_not_called()
+
+    @patch("common.writing_ai.complete_json")
+    def test_shared_ai_writing_drafts_then_refines_in_the_workspace(self, complete):
+        url = reverse("ai_writing_assist")
+        self.assertEqual(
+            self.client.post(url, {}, content_type="application/json").status_code, 302
+        )
+        self.client.force_login(self.requestor)
+        self.assertContains(self.client.get(reverse("requisitions:create")), url)
+
+        complete.return_value = ({"text": "Record [observed condition]."}, "test")
+        draft = self.client.post(
+            url, {"field": "Inspection note", "max_length": 255},
+            content_type="application/json",
+        )
+        self.assertEqual(draft.json(), {"text": "Record [observed condition]."})
+        system, payload = complete.call_args.args
+        self.assertIn("short square-bracket placeholder", system)
+        self.assertEqual(
+            json.loads(payload), {"field": "Inspection note", "max_characters": 255}
+        )
+
+        complete.return_value = (
+            {"text": "Bearing assembly at Main stockroom. Condition: [observed condition]."},
+            "test",
+        )
+        draft = self.client.post(
+            url,
+            {
+                "field": "Delivery line notes",
+                "context": {
+                    "material": "Bearing assembly",
+                    "warehouse": "Main stockroom",
+                    "received": "2.5",
+                    "unit": "pc",
+                    "private_note": "not needed",
+                },
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(draft.status_code, 200)
+        self.assertIn("Bearing assembly", draft.json()["text"])
+        self.assertEqual(
+            json.loads(complete.call_args.args[1]),
+            {
+                "field": "Delivery line notes",
+                "form_context": {
+                    "material": "Bearing assembly",
+                    "warehouse": "Main stockroom",
+                    "received": "2.5",
+                    "unit": "pc",
+                },
+            },
+        )
+
+        current = "2 pcs missing from PO-127 on 2026-12-09"
+        refined = "2 pcs from PO-127 were missing on 2026-12-09."
+        complete.return_value = (
+            {"text": refined, "details_to_confirm": ["affected item"]}, "test"
+        )
+        response = self.client.post(
+            url,
+            {
+                "field": "Inspection note",
+                "current": current,
+                "context": {"warehouse": "Main stockroom", "private_note": "not needed"},
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(response.json(), {"text": refined + "\n\nConfirm affected item."})
+        self.assertEqual(
+            json.loads(complete.call_args.args[1]),
+            {
+                "field": "Inspection note",
+                "existing_text": current,
+                "form_context": {"warehouse": "Main stockroom"},
+            },
+        )
+
     def test_requisition_detail_scoped_to_requester(self):
         detail_url = self.requisition.get_absolute_url()
         for user in [
@@ -279,24 +567,47 @@ class RequisitionAccessTests(TestCase):
         )
         self.assertEqual(task.owner, self.requestor)
 
-    def test_odm_sees_only_open_and_hides_cancelled_in_requisition_list(self):
+    def test_odm_sees_recent_requisitions_in_all_statuses(self):
+        self.stockroom_requisition.status = Requisition.Status.URGENT
+        self.stockroom_requisition.is_urgent = True
+        self.stockroom_requisition.save(update_fields=["status", "is_urgent"])
         cancelled = Requisition.objects.create(
             tenant=self.tenant,
             requester=self.requestor,
             justification="Cancelled PR",
             status=Requisition.Status.CANCELLED,
         )
+        approved = Requisition.objects.create(
+            tenant=self.tenant,
+            requester=self.other_requestor,
+            status=Requisition.Status.APPROVED,
+        )
         submit_requisition(self.requisition, self.requestor, "Ready for review")
 
         self.client.force_login(self.odm)
-        odm_response = self.client.get(reverse("requisitions:list"))
-        self.assertEqual(odm_response.status_code, 200)
-        self.assertContains(odm_response, self.requisition.reference)
-        self.assertNotContains(odm_response, cancelled.reference)
-        self.assertNotContains(odm_response, self.stockroom_requisition.reference)
-        self.assertContains(odm_response, '<span class="badge badge-neutral">\n                \n                  Open', html=True)
-        self.assertContains(odm_response, '<option value="submitted">Open</option>', html=True)
-        self.assertNotContains(odm_response, '<option value="cancelled">Cancelled</option>', html=True)
+        expected = [approved, cancelled, self.stockroom_requisition, self.requisition]
+        columns = (
+            '<tr><th scope="col">Reference</th><th scope="col">Requester</th>'
+            '<th scope="col">Created</th><th scope="col">Status</th></tr>'
+        )
+        for endpoint, context_key in [
+            ("requisitions:list", "requisitions"), ("dashboard:home", "recent"),
+        ]:
+            response = self.client.get(reverse(endpoint))
+            self.assertEqual(list(response.context[context_key]), expected)
+            self.assertContains(response, columns, html=True)
+            self.assertNotContains(response, "<th>Action</th>", html=True)
+            self.assertContains(response, '<span class="badge badge-neutral">Approved</span>', html=True)
+            for requisition in expected:
+                self.assertNotContains(response, f'href="{requisition.get_absolute_url()}"')
+
+        dashboard = self.client.get(reverse("dashboard:home"))
+        tasks_url = reverse("workflow:tasks")
+        self.assertContains(dashboard, f'<a href="{tasks_url}">PRs awaiting ODM review</a>', html=True)
+
+        filtered = self.client.get(reverse("requisitions:list"), {"status": "approved"})
+        self.assertEqual(filtered.context["requisitions"], [approved])
+        self.assertContains(filtered, '<option value="approved" selected>Approved</option>', html=True)
 
         self.client.force_login(self.requestor)
         req_response = self.client.get(reverse("requisitions:list"))
@@ -305,7 +616,7 @@ class RequisitionAccessTests(TestCase):
         self.assertContains(req_response, '<span class="badge badge-neutral">Submitted</span>', html=True)
         self.assertContains(req_response, '<option value="submitted">Submitted</option>', html=True)
 
-    def test_requisition_list_uses_action_button_instead_of_reference_link(self):
+    def test_requestor_requisition_list_uses_action_button(self):
         submit_requisition(self.requisition, self.requestor, "Ready for review")
 
         self.client.force_login(self.requestor)
@@ -319,14 +630,6 @@ class RequisitionAccessTests(TestCase):
         self.assertContains(
             req_response,
             f'<a class="btn btn-sm" href="{self.requisition.get_absolute_url()}">View</a>',
-            html=True,
-        )
-
-        self.client.force_login(self.odm)
-        odm_response = self.client.get(reverse("requisitions:list"))
-        self.assertContains(
-            odm_response,
-            f'<a class="btn btn-sm" href="{self.requisition.get_absolute_url()}">Review</a>',
             html=True,
         )
 

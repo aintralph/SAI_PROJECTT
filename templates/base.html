@@ -5,10 +5,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}SAI Platform{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'img/sai-mark.svg' %}">
+  <link rel="stylesheet" href="{% static 'css/flat.css' %}">
   <link rel="stylesheet" href="{% static 'css/main.css' %}">
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  {% include "partials/ai_writing_assets.html" %}
 </head>
 <body>
+{% include "partials/icons.html" %}
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
   {% include "partials/sidebar.html" %}

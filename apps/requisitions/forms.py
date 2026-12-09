@@ -23,7 +23,7 @@ class RequisitionForm(forms.ModelForm):
         model = Requisition
         fields = ["needed_by", "justification"]
         widgets = {
-            "justification": forms.Textarea(attrs={"rows": 3}),
+            "justification": forms.Textarea(attrs={"rows": 3, "data-ai-writing-custom": ""}),
             "needed_by": forms.DateInput(attrs={"type": "date"}),
         }
 
@@ -79,12 +79,16 @@ class RequisitionLineForm(forms.ModelForm):
         ]
         widgets = {
             "description": forms.TextInput(
-                attrs={"placeholder": "Describe the non-standard item"}
+                attrs={
+                    "placeholder": "Describe the non-standard item",
+                    "data-ai-writing": "Non-standard material description",
+                }
             ),
             "specification": forms.Textarea(
                 attrs={
                     "placeholder": "Grade, dimensions, finish, or other details (optional)",
                     "rows": 3,
+                    "data-ai-writing-custom": "",
                 }
             ),
             "unit": forms.TextInput(attrs={"placeholder": "pc"}),

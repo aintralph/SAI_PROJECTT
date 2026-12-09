@@ -23,7 +23,8 @@
   <div class="alert alert-warning">This is an urgent request. Approvals were bypassed and it was routed directly to the Purchasing queue.</div>
 {% endif %}
 
-<div class="cols">
+<div class="cols" data-ai-context-requisition="{{ requisition.reference }}"
+     data-ai-context-needed-by="{{ requisition.needed_by|date:'Y-m-d' }}">
   <div class="stack">
     <section class="panel">
       <div class="panel-head"><h2>Lines</h2><span class="count">{{ requisition.lines.count }} line{{ requisition.lines.count|pluralize }}</span></div>
@@ -94,7 +95,7 @@
           {% csrf_token %}
           <div class="field">
             <label for="note">Note or reason</label>
-            <textarea class="input" id="note" name="note" rows="3" placeholder="Required for return or rejection"></textarea>
+            <textarea class="input" id="note" name="note" rows="3" placeholder="Required for return or rejection" data-ai-writing="Requisition action note"></textarea>
           </div>
           <div class="button-row">
             {% if can_submit %}

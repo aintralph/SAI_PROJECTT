@@ -33,3 +33,9 @@ def peso(value):
     if formatted.startswith("-"):
         return f"-₱{formatted[1:]}"
     return f"₱{formatted}"
+
+
+@register.filter
+def currency_amount(value, currency):
+    code = (currency or "PHP").upper()
+    return peso(value) if code == "PHP" else f"{code} {clean_number(value)}"

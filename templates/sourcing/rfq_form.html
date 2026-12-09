@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}New RFQ | SAI Platform{% endblock %}
 {% block crumb %}Procurement / New RFQ{% endblock %}
 {% block content %}
@@ -9,7 +10,9 @@
   </div>
 </div>
 
-<form method="post" class="stack" id="new-rfq-form">
+<form method="post" class="stack" id="new-rfq-form"
+      data-notes-ai-url="{% url 'sourcing:api_rfq_notes_draft' %}"
+      {% if selected_requisition %}data-requisition-id="{{ selected_requisition.public_id }}"{% endif %}>
   {% csrf_token %}
   <div class="cols">
     <div class="stack">
@@ -19,21 +22,30 @@
           {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
           <div class="form-grid">
             <div class="field">
-              <label for="{{ form.requisition.id_for_label }}">{{ form.requisition.label }}</label>
-              {{ form.requisition }}
+              {% if requisition_locked %}
+                <dl class="kv">
+                  <dt>Requisition</dt>
+                  <dd class="mono">{{ selected_requisition.reference }}</dd>
+                </dl>
+              {% else %}
+                <label for="{{ form.requisition.id_for_label }}">{{ form.requisition.label }}</label>
+                {{ form.requisition }}
+              {% endif %}
               {% if form.requisition.errors %}<div class="err">{{ form.requisition.errors }}</div>{% endif %}
             </div>
             <div class="field">
               <label for="{{ form.due_at.id_for_label }}">{{ form.due_at.label }}</label>
               {{ form.due_at }}
-              {% if selected_requisition and selected_requisition.needed_by %}
-                <p class="hint">PR needed by {{ selected_requisition.needed_by|date:"Y-m-d" }}</p>
-              {% endif %}
+              <p class="hint" id="{{ form.due_at.auto_id }}_helptext">{{ form.due_at.help_text }}</p>
               {% if form.due_at.errors %}<div class="err">{{ form.due_at.errors }}</div>{% endif %}
             </div>
             <div class="field role-field">
-              <label for="{{ form.notes.id_for_label }}">{{ form.notes.label }}</label>
+              <div class="field-head">
+                <label for="{{ form.notes.id_for_label }}">{{ form.notes.label }}</label>
+                <button class="btn btn-sm line-ai-btn" type="button" data-rfq-notes-ai>Draft with AI</button>
+              </div>
               {{ form.notes }}
+              <p class="hint line-ai-status" role="status" data-rfq-notes-ai-status></p>
               {% if form.notes.errors %}<div class="err">{{ form.notes.errors }}</div>{% endif %}
             </div>
           </div>
@@ -61,7 +73,7 @@
                   <span class="badge badge-neutral">Urgent · {{ selected_requisition.get_urgency_source_display }}</span>
                 {% endif %}
               </dd>
-              <dt>Needed by</dt><dd>{{ selected_requisition.needed_by|date:"Y-m-d"|default:"—" }}</dd>
+              <dt>Items needed by</dt><dd>{{ selected_requisition.needed_by|date:"Y-m-d"|default:"—" }}</dd>
               <dt>Justification</dt><dd>{{ selected_requisition.justification|default:"—" }}</dd>
             </dl>
           </div>
@@ -137,6 +149,8 @@
 </form>
 {% endblock %}
 {% block page_js %}
+<script defer src="{% static 'js/rfq-notes-ai.js' %}?v=2"></script>
+{% if not requisition_locked %}
 <script>
 (() => {
   const select = document.getElementById("{{ form.requisition.id_for_label }}");
@@ -144,12 +158,13 @@
   select.addEventListener("change", () => {
     const url = new URL(window.location.href);
     if (select.value) {
-      url.searchParams.set("requisition", select.value);
+      url.searchParams.set("preview", select.value);
     } else {
-      url.searchParams.delete("requisition");
+      url.searchParams.delete("preview");
     }
     window.location.assign(url.toString());
   });
 })();
 </script>
+{% endif %}
 {% endblock %}

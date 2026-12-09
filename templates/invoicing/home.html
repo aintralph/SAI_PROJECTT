@@ -12,9 +12,21 @@
 </div>
 
 <div class="kpi-grid">
-  <div class="kpi"><span>Awaiting intake handoff</span><strong>{{ queues.intake }}</strong></div>
-  <div class="kpi"><span>Awaiting finance review</span><strong>{{ queues.review }}</strong></div>
-  <div class="kpi"><span>Approved for payment</span><strong>{{ queues.payment }}</strong></div>
+  <div class="kpi kpi-open">
+    <span class="kpi-label">Awaiting intake handoff</span>
+    <strong>{{ queues.intake }}</strong>
+    {% include "partials/icon-tile.html" with icon="receiving" tone="blue" only %}
+  </div>
+  <div class="kpi kpi-tasks">
+    <span class="kpi-label">Awaiting finance review</span>
+    <strong>{{ queues.review }}</strong>
+    {% include "partials/icon-tile.html" with icon="tasks" tone="amber" only %}
+  </div>
+  <div class="kpi kpi-approved">
+    <span class="kpi-label">Approved for payment</span>
+    <strong>{{ queues.payment }}</strong>
+    {% include "partials/icon-tile.html" with icon="approved" tone="green" only %}
+  </div>
 </div>
 
 <section class="panel">

@@ -13,10 +13,10 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>All requisitions</h2>
+    <h2>{% if is_odm %}Recent requisitions{% else %}All requisitions{% endif %}</h2>
     <form class="inline" method="get">
-      <input class="input" type="search" name="q" value="{{ query }}" placeholder="Search reference or item">
-      <select class="input" name="status">
+      <input class="input" type="search" name="q" value="{{ query }}" placeholder="Search reference or item" aria-label="Search reference or item">
+      <select class="input" name="status" aria-label="Requisition status">
         <option value="">All statuses</option>
         {% for value, label in statuses %}
           <option value="{{ value }}"{% if value == selected_status %} selected{% endif %}>{{ label }}</option>
@@ -25,6 +25,9 @@
       <button class="btn btn-ghost" type="submit">Filter</button>
     </form>
   </div>
+  {% if is_odm %}
+    {% include "requisitions/partials/recent_table.html" with requisitions=requisitions empty_title="No requisitions found" empty_message="Try adjusting the filters." only %}
+  {% else %}
   <div class="table-scroll">
     <table>
       <thead>
@@ -36,13 +39,7 @@
             <td><span class="mono">{{ requisition.reference }}</span></td>
             <td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>
             <td>
-              <span class="badge badge-neutral">
-                {% if is_odm and requisition.status == "submitted" or is_odm and requisition.status == "in_review" %}
-                  Open
-                {% else %}
-                  {{ requisition.get_status_display }}
-                {% endif %}
-              </span>
+              <span class="badge badge-neutral">{{ requisition.get_status_display }}</span>
             </td>
             <td>
               {% if requisition.is_urgent %}
@@ -61,5 +58,6 @@
       </tbody>
     </table>
   </div>
+  {% endif %}
 </section>
 {% endblock %}

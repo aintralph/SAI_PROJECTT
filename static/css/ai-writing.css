@@ -1,0 +1,34 @@
+.ai-writing-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-block-start: 4px;
+}
+
+.ai-writing-button {
+  padding: 3px 8px;
+  border: 1px solid var(--flat-control-border);
+  border-radius: 6px;
+  background: var(--flat-secondary);
+  color: var(--flat-text);
+  font: 600 .75rem/1.35 var(--flat-sans);
+  cursor: pointer;
+}
+
+.ai-writing-button:hover:not(:disabled) {
+  background: var(--flat-secondary-hover);
+}
+
+.ai-writing-button:disabled {
+  cursor: wait;
+}
+
+.ai-writing-status {
+  color: var(--flat-muted);
+  font-size: .75rem;
+}
+
+.ai-writing-status.is-error {
+  color: var(--flat-danger);
+}

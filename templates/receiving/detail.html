@@ -12,7 +12,9 @@
   <div class="actions"><span class="badge badge-neutral">{{ delivery.get_status_display }}</span></div>
 </div>
 
-<div class="cols">
+<div class="cols" data-ai-context-delivery="{{ delivery.reference }}"
+     data-ai-context-purchase-order="{{ delivery.purchase_order.reference }}"
+     data-ai-context-supplier="{{ delivery.supplier.name }}" data-ai-context-warehouse="{{ delivery.warehouse.name }}">
   <div class="stack">
     <section class="panel">
       <div class="panel-head"><h2>Lines</h2><span class="count">{{ delivery.lines.count }}</span></div>
@@ -69,7 +71,7 @@
             {% csrf_token %}
             <div class="field">
               <label for="end-user-note">Note</label>
-              <textarea class="input" id="end-user-note" name="note" rows="2" placeholder="Condition, quantity or specification issue"></textarea>
+              <textarea class="input" id="end-user-note" name="note" rows="2" placeholder="Condition, quantity or specification issue" data-ai-writing="Delivery acceptance or dispute note"></textarea>
             </div>
             <div class="actions">
               <button class="btn" type="submit" name="decision" value="accepted">Accept delivery</button>

@@ -1,6 +1,7 @@
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count
 from django.shortcuts import redirect, render
+from django.urls import reverse
 
 from apps.inventory.models import (
     IssueRequest,
@@ -47,6 +48,7 @@ def home(request):
     user = request.user
     capabilities = user_capabilities(user)
     roles = user_roles(user)
+    is_odm = can_approve_requisition(user)
     requisitions = Requisition.objects.filter(tenant=tenant)
     tasks = WorkflowTask.objects.filter(
         tenant=tenant,
@@ -100,7 +102,7 @@ def home(request):
         }
 
     queue = []
-    if can_approve_requisition(user):
+    if is_odm:
         queue.append(
             _queue_item(
                 "PRs awaiting ODM review",
@@ -110,7 +112,7 @@ def home(request):
                         Requisition.Status.IN_REVIEW,
                     ]
                 ).count(),
-                "/requisitions/?status=submitted",
+                reverse("workflow:tasks"),
             )
         )
     if can_manage_sourcing(user):
@@ -322,7 +324,7 @@ def home(request):
             )
         )
 
-    if can_manage_sourcing(user):
+    if can_manage_sourcing(user) and not is_odm:
         visible_requisitions = requisitions.filter(
             status__in=[
                 Requisition.Status.APPROVED,
@@ -344,7 +346,7 @@ def home(request):
         .order_by("status")
     )
     recent = visible_requisitions.select_related("requester").order_by(
-        "-created_at"
+        "-created_at", "-pk"
     )[:8]
     return render(
         request,
@@ -356,6 +358,7 @@ def home(request):
             "status_rows": status_rows,
             "recent": recent,
             "queue": queue,
+            "is_odm": is_odm,
         },
     )
 

@@ -69,3 +69,15 @@ class TaskQueueTests(TestCase):
             f'<a class="btn btn-sm" href="{self.requisition.get_absolute_url()}">Review</a>',
             html=True,
         )
+        detail = self.client.get(self.requisition.get_absolute_url())
+        self.assertContains(detail, 'name="action" value="approve"')
+
+        approval = self.client.post(
+            reverse("requisitions:action", args=[self.requisition.public_id]),
+            {"action": "approve", "note": "Approved after review"},
+        )
+        self.assertRedirects(approval, self.requisition.get_absolute_url())
+        self.requisition.refresh_from_db()
+        self.assertEqual(self.requisition.status, Requisition.Status.APPROVED)
+        tasks = self.client.get(reverse("workflow:tasks"))
+        self.assertNotContains(tasks, self.requisition.reference)

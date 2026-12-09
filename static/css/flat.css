@@ -1,0 +1,59 @@
+/* Palette shared by the workspace, sign-in screen, and Django administration. */
+:root {
+  color-scheme: light dark;
+  --flat-orange: #FF5722;
+  --flat-blue: #2196F3;
+  --flat-green: #4CAF50;
+  --flat-amber: #FFC107;
+  --flat-purple: #9C27B0;
+  --flat-cyan: #00BCD4;
+  --flat-orange-dark: #BF360C;
+  --flat-blue-dark: #1976D2;
+  --flat-green-dark: #2E7D32;
+  --flat-cyan-dark: #00838F;
+
+  --flat-bg: light-dark(#F3F4F6, #121926);
+  --flat-surface: light-dark(#FFFFFF, #1B2535);
+  --flat-border: light-dark(#E5E7EB, #344358);
+  --flat-text: light-dark(#1F2937, #F1F5F9);
+  --flat-muted: light-dark(#4B5563, #B8C6D9);
+
+  --flat-ink: #1F2937;
+  --flat-white: #FFFFFF;
+  --flat-brand: #102747;
+  --flat-brand-muted: #D7E5F7;
+  --flat-blue-hover: #1565C0;
+  --flat-blue-active: #0D47A1;
+  --flat-control-border: light-dark(#717D8D, #8494A9);
+  --flat-subtle: light-dark(#F3F4F6, #253247);
+  --flat-secondary: light-dark(#E5E7EB, #303D52);
+  --flat-secondary-hover: light-dark(#D1D5DB, #3D4C64);
+  --flat-focus: var(--flat-text);
+  --flat-link: light-dark(#004B92, #A8D7FF);
+  --flat-info: light-dark(#006277, #8DE9F3);
+  --flat-success: light-dark(var(--flat-green-dark), #9EE3A0);
+  --flat-warning: light-dark(#795200, #FFD66D);
+  --flat-danger: light-dark(var(--flat-orange-dark), #FFB39D);
+  --flat-blue-tint: light-dark(#E6F2FF, #213E60);
+  --flat-cyan-tint: light-dark(#DBF7FB, #153B46);
+  --flat-green-tint: light-dark(#E5F5E6, #244433);
+  --flat-amber-tint: light-dark(#FFF2C2, #453716);
+  --flat-orange-tint: light-dark(#FFEAE3, #4A2E2D);
+  --flat-sans: Roboto, "Helvetica Neue", Arial, sans-serif;
+  --flat-radius: 8px;
+  --flat-transition: 150ms ease;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --flat-transition: 0ms;
+  }
+}

@@ -1,6 +1,6 @@
-{% load static %}
 <aside class="side">
   <div class="brand">
+    {% include "partials/sai-logo.html" %}
     <div>
       <div class="brand-name">SAI Platform</div>
       <div class="brand-sub">Indirect materials</div>
@@ -10,55 +10,69 @@
   {% if request.user.is_authenticated %}
     <nav class="nav" aria-label="Primary navigation">
       <a class="nav-item{% if request.resolver_match.namespace == 'dashboard' %} on{% endif %}"
-         href="{% url 'dashboard:home' %}">Dashboard</a>
+         href="{% url 'dashboard:home' %}">
+           {% include "partials/icon-tile.html" with icon="dashboard" tone="blue" only %}Dashboard</a>
       <a class="nav-item{% if request.resolver_match.namespace == 'workflow' %} on{% endif %}"
-         href="{% url 'workflow:tasks' %}">My tasks</a>
+         href="{% url 'workflow:tasks' %}">
+           {% include "partials/icon-tile.html" with icon="tasks" tone="amber" only %}My tasks</a>
       {% if is_procurement_workspace %}
         <a class="nav-item{% if request.resolver_match.namespace == 'sourcing' or request.resolver_match.namespace == 'purchasing' %} on{% endif %}"
-           href="{% url 'sourcing:home' %}">Procurement</a>
+           href="{% url 'sourcing:home' %}">
+             {% include "partials/icon-tile.html" with icon="purchasing" tone="orange" only %}Procurement</a>
       {% else %}
         {% if can_view_requisitions %}
           <a class="nav-item{% if request.resolver_match.namespace == 'requisitions' %} on{% endif %}"
-             href="{% url 'requisitions:list' %}">Requisitions</a>
+             href="{% url 'requisitions:list' %}">
+               {% include "partials/icon-tile.html" with icon="request" tone="orange" only %}Requisitions</a>
         {% endif %}
         {% if can_view_sourcing %}
           <a class="nav-item{% if request.resolver_match.namespace == 'sourcing' %} on{% endif %}"
-             href="{% url 'sourcing:home' %}">Sourcing</a>
+             href="{% url 'sourcing:home' %}">
+               {% include "partials/icon-tile.html" with icon="sourcing" tone="purple" only %}Sourcing</a>
         {% endif %}
         {% if can_view_purchasing %}
           <a class="nav-item{% if request.resolver_match.namespace == 'purchasing' %} on{% endif %}"
-             href="{% url 'purchasing:list' %}">Purchasing</a>
+             href="{% url 'purchasing:list' %}">
+               {% include "partials/icon-tile.html" with icon="purchasing" tone="green" only %}Purchasing</a>
         {% endif %}
         {% if can_view_receiving %}
           <a class="nav-item{% if request.resolver_match.namespace == 'receiving' and request.resolver_match.url_name != 'my_deliveries' %} on{% endif %}"
-             href="{% url 'receiving:home' %}">Receiving</a>
+             href="{% url 'receiving:home' %}">
+               {% include "partials/icon-tile.html" with icon="receiving" tone="cyan" only %}Receiving</a>
         {% endif %}
         {% if can_view_own_deliveries %}
           <a class="nav-item{% if request.resolver_match.url_name == 'my_deliveries' %} on{% endif %}"
-             href="{% url 'receiving:my_deliveries' %}">My deliveries</a>
+             href="{% url 'receiving:my_deliveries' %}">
+               {% include "partials/icon-tile.html" with icon="deliveries" tone="cyan" only %}My deliveries</a>
         {% endif %}
         {% if can_view_inventory %}
           <a class="nav-item{% if request.resolver_match.namespace == 'inventory' and request.resolver_match.url_name == 'home' %} on{% endif %}"
-             href="{% url 'inventory:home' %}">Inventory</a>
+             href="{% url 'inventory:home' %}">
+               {% include "partials/icon-tile.html" with icon="stock" tone="green" only %}Inventory</a>
         {% endif %}
         {% if can_request_issue or can_record_issue or can_resolve_issue %}
           <a class="nav-item{% if request.resolver_match.url_name == 'issue_list' or request.resolver_match.url_name == 'issue_detail' %} on{% endif %}"
-             href="{% url 'inventory:issue_list' %}">Stock issues</a>
+             href="{% url 'inventory:issue_list' %}">
+               {% include "partials/icon-tile.html" with icon="issue" tone="orange" only %}Stock issues</a>
         {% endif %}
         {% if can_approve_replenishment or can_approve_adjustment %}
           <a class="nav-item{% if request.resolver_match.url_name == 'replenishment_list' or request.resolver_match.url_name == 'adjustment_list' %} on{% endif %}"
-             href="{% url 'inventory:replenishment_list' %}">Stockroom approvals</a>
+             href="{% url 'inventory:replenishment_list' %}">
+               {% include "partials/icon-tile.html" with icon="approved" tone="amber" only %}Stockroom approvals</a>
         {% endif %}
         {% if can_view_invoicing %}
           <a class="nav-item{% if request.resolver_match.namespace == 'invoicing' %} on{% endif %}"
-             href="{% url 'invoicing:home' %}">Invoicing</a>
+             href="{% url 'invoicing:home' %}">
+               {% include "partials/icon-tile.html" with icon="invoice" tone="purple" only %}Invoicing</a>
         {% endif %}
         {% if can_view_audit %}
           <a class="nav-item{% if request.resolver_match.namespace == 'audit' %} on{% endif %}"
-             href="{% url 'audit:list' %}">Audit trail</a>
+             href="{% url 'audit:list' %}">
+               {% include "partials/icon-tile.html" with icon="audit" tone="cyan" only %}Audit trail</a>
         {% endif %}
         {% if is_audit_staff %}
-          <a class="nav-item" href="/admin/">Administration</a>
+          <a class="nav-item" href="/admin/">
+            {% include "partials/icon-tile.html" with icon="admin" tone="purple" only %}Administration</a>
         {% endif %}
       {% endif %}
     </nav>

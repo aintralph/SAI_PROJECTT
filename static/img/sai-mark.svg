@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .navy { fill: #D7E5F7; }
+    }
+  </style>
+  <path class="navy" fill="#102747" d="M4 23 34 8v19L4 42z"/>
+  <path fill="#FF5722" d="m22 37 38-19v19L22 56z"/>
+</svg>

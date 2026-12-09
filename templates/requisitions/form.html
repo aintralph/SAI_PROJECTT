@@ -28,10 +28,10 @@
             <div class="field role-field" data-justification-field{% if form.urgency.value != "yes" %} hidden{% endif %}>
               <div class="field-head">
                 <label for="{{ form.justification.id_for_label }}">Justification</label>
-                <button class="btn btn-sm line-ai-btn" type="button" data-ai-justification>Refine with AI</button>
+                <button class="btn btn-sm line-ai-btn" type="button" data-ai-justification>Draft with AI</button>
               </div>
               {{ form.justification }}
-              <p class="hint line-ai-status" data-justification-ai-status hidden></p>
+              <p class="hint line-ai-status" data-justification-ai-status role="status"></p>
               {% if form.justification.errors %}<div class="err">{{ form.justification.errors }}</div>{% endif %}
             </div>
           </div>
@@ -94,5 +94,5 @@
 {% endblock %}
 {% block page_js %}
   {% load static %}
-  <script defer src="{% static 'js/requisition-lines.js' %}?v=7"></script>
+  <script defer src="{% static 'js/requisition-lines.js' %}?v=13"></script>
 {% endblock %}

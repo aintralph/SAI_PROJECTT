@@ -1,9 +1,12 @@
-from decimal import Decimal, InvalidOperation
+import json
+from datetime import date
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Case, DecimalField, F, IntegerField, Sum, Value, When
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -13,9 +16,11 @@ from apps.inventory.models import StockBalance
 from apps.purchasing.models import PurchaseOrder
 from apps.requisitions.models import Requisition
 from common.access import can_manage_sourcing, can_view_sourcing
+from common.ai import AIProviderError
 
-from .forms import QuotationForm, RFQForm
+from .forms import QuotationForm, QuotationLineForm, RFQForm, eligible_rfq_requisitions
 from .models import Quotation, RFQ
+from .notes_ai import draft_supplier_instructions
 from .services import award_quotation, create_rfq, record_quotation
 
 
@@ -42,13 +47,7 @@ def sourcing_home(request):
     tenant = _tenant(request)
     can_manage = can_manage_sourcing(request.user)
     approved = (
-        Requisition.objects.filter(
-            tenant=tenant,
-            status__in=[
-                Requisition.Status.APPROVED,
-                Requisition.Status.URGENT,
-            ],
-        )
+        eligible_rfq_requisitions(tenant)
         .select_related("requester")
         .annotate(
             urgency_rank=Case(
@@ -120,45 +119,47 @@ def sourcing_home(request):
 def rfq_create(request):
     _require_sourcing_manage(request.user)
     tenant = _tenant(request)
-    initial = {}
-    requisition_param = (
-        request.POST.get("requisition")
-        if request.method == "POST"
-        else request.GET.get("requisition")
+    is_post = request.method == "POST"
+    form = RFQForm(request.POST if is_post else None, tenant=tenant)
+    requisition_field = form.fields["requisition"]
+    locked_reference = request.GET.get("requisition")
+    requisition_param = locked_reference or (
+        request.POST.get("requisition") if is_post else request.GET.get("preview")
     )
     selected = None
     if requisition_param:
-        eligible = Requisition.objects.select_related(
-            "requester"
-        ).prefetch_related("lines__material")
-        if str(requisition_param).isdigit():
-            selected = eligible.filter(
-                tenant=tenant, pk=int(requisition_param)
-            ).first()
-        else:
-            selected = eligible.filter(
-                tenant=tenant, public_id=requisition_param
-            ).first()
-        if selected is not None:
-            initial["requisition"] = selected.pk
-
-    if request.method == "POST":
-        form = RFQForm(request.POST, tenant=tenant)
-        if form.is_valid():
-            try:
-                rfq = create_rfq(
-                    actor=request.user,
-                    requisition=form.cleaned_data["requisition"],
-                    due_at=form.cleaned_data.get("due_at"),
-                    notes=form.cleaned_data.get("notes") or "",
-                )
-            except ValidationError as exc:
-                form.add_error(None, "; ".join(exc.messages))
+        eligible = requisition_field.queryset.prefetch_related("lines__material")
+        try:
+            if requisition_param.isdecimal():
+                selected = eligible.filter(pk=requisition_param).first()
             else:
-                messages.success(request, f"{rfq.reference} issued.")
-                return redirect(rfq)
-    else:
-        form = RFQForm(tenant=tenant, initial=initial)
+                selected = eligible.filter(public_id=requisition_param).first()
+        except (ValidationError, ValueError):
+            selected = None
+
+    if locked_reference and selected is None:
+        messages.error(request, "This requisition is no longer available for a new RFQ.")
+        return redirect("sourcing:home")
+
+    if selected is not None:
+        form.initial["requisition"] = selected.pk
+    if locked_reference:
+        # Bind the RFQ to the requisition from the Create RFQ link on every submission.
+        requisition_field.disabled = True
+
+    if is_post and form.is_valid():
+        try:
+            rfq = create_rfq(
+                actor=request.user,
+                requisition=form.cleaned_data["requisition"],
+                due_at=form.cleaned_data.get("due_at"),
+                notes=form.cleaned_data.get("notes") or "",
+            )
+        except ValidationError as exc:
+            form.add_error(None, "; ".join(exc.messages))
+        else:
+            messages.success(request, f"{rfq.reference} issued.")
+            return redirect(rfq)
 
     selected_lines = []
     all_standard_in_stock = False
@@ -217,6 +218,7 @@ def rfq_create(request):
         "sourcing/rfq_form.html",
         {
             "form": form,
+            "requisition_locked": requisition_field.disabled,
             "selected_requisition": selected,
             "selected_lines": selected_lines,
             "estimated_total": estimated_total,
@@ -224,6 +226,55 @@ def rfq_create(request):
             "supplier_count": supplier_count,
         },
     )
+
+
+@login_required
+@require_POST
+def api_rfq_notes_draft(request):
+    _require_sourcing_manage(request.user)
+    tenant = _tenant(request)
+    try:
+        payload = json.loads(request.body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+
+    current = payload.get("current", "")
+    requisition_id = payload.get("requisition", "")
+    deadline = payload.get("due_at", "")
+    if not all(isinstance(value, str) for value in (current, requisition_id, deadline)):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+
+    try:
+        due_at = date.fromisoformat(deadline) if deadline else None
+    except ValueError:
+        due_at = None
+
+    requisition = None
+    if requisition_id:
+        try:
+            requisition = eligible_rfq_requisitions(tenant).filter(
+                public_id=requisition_id
+            ).first()
+        except ValidationError:
+            return JsonResponse({"error": "Invalid requisition."}, status=400)
+        if requisition is None:
+            return JsonResponse(
+                {"error": "This requisition is no longer available for a new RFQ."},
+                status=404,
+            )
+
+    try:
+        notes = draft_supplier_instructions(
+            requisition=requisition, current=current, due_at=due_at
+        )
+    except (AIProviderError, TimeoutError):
+        return JsonResponse(
+            {"error": "AI drafting is unavailable right now. You can still edit the notes."},
+            status=502,
+        )
+    return JsonResponse({"notes": notes})
 
 
 @login_required
@@ -319,30 +370,17 @@ def quotation_create(request, public_id):
     if not rfq.is_open:
         messages.error(request, "This RFQ is not accepting quotations.")
         return redirect(rfq)
-    if request.method == "POST":
-        form = QuotationForm(request.POST, tenant=tenant)
-        if form.is_valid():
-            line_data = {}
-            for line in rfq.requisition.lines.all():
-                try:
-                    price = Decimal(
-                        request.POST.get(f"unit_price_{line.id}", "0") or "0"
-                    )
-                except InvalidOperation:
-                    price = Decimal("-1")
-                line_data[line.id] = {
-                    "unit_price": price,
-                    "lead_time_days": request.POST.get(
-                        f"lead_time_days_{line.id}", "0"
-                    )
-                    or 0,
-                    "warranty": request.POST.get(f"warranty_{line.id}", ""),
-                    "is_compliant": request.POST.get(
-                        f"is_compliant_{line.id}"
-                    )
-                    == "on",
-                    "notes": request.POST.get(f"notes_{line.id}", ""),
-                }
+    data = request.POST if request.method == "POST" else None
+    form = QuotationForm(data, tenant=tenant)
+    rows = [
+        {"line": line, "form": QuotationLineForm(data, prefix=str(line.pk))}
+        for line in rfq.requisition.lines.all()
+    ]
+    if data is not None:
+        header_valid = form.is_valid()
+        # Validate every row so each invalid input can show an error on this response.
+        lines_valid = all([row["form"].is_valid() for row in rows])
+        if header_valid and lines_valid:
             try:
                 quotation = record_quotation(
                     actor=request.user,
@@ -352,19 +390,19 @@ def quotation_create(request, public_id):
                     currency=form.cleaned_data.get("currency") or "PHP",
                     valid_until=form.cleaned_data.get("valid_until"),
                     notes=form.cleaned_data.get("notes") or "",
-                    line_data=line_data,
+                    line_data={
+                        row["line"].pk: row["form"].cleaned_data for row in rows
+                    },
                 )
             except ValidationError as exc:
                 form.add_error(None, "; ".join(exc.messages))
             else:
                 messages.success(request, f"Quotation {quotation.reference} recorded.")
                 return redirect(rfq)
-    else:
-        form = QuotationForm(tenant=tenant)
     return render(
         request,
         "sourcing/quotation_form.html",
-        {"rfq": rfq, "form": form, "lines": rfq.requisition.lines.all()},
+        {"rfq": rfq, "form": form, "quotation_rows": rows},
     )
 
 

@@ -18,7 +18,10 @@
       <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th><th>Requested by</th><th>Status</th><th>Requisition</th><th>Decision</th></tr></thead>
       <tbody>
         {% for request in requests %}
-          <tr>
+          <tr data-ai-context-replenishment="{{ request.reference }}"
+              data-ai-context-requisition="{{ request.requisition.reference }}"
+              data-ai-context-material="{{ request.material.code }} - {{ request.material.name }}"
+              data-ai-context-quantity="{{ request.quantity|clean_number }} {{ request.material.unit }} requested">
             <td>{{ request.reference }}</td>
             <td>{{ request.material.code }} · {{ request.material.name }}</td>
             <td>{{ request.quantity|clean_number }} {{ request.material.unit }}</td>
@@ -33,7 +36,7 @@
               {% if request.status == "pending" and can_approve %}
                 <form method="post" action="{% url 'inventory:replenishment_action' request.public_id %}" class="inline-form">
                   {% csrf_token %}
-                  <input class="input" type="text" name="note" placeholder="Decision note">
+                  <input class="input" type="text" name="note" placeholder="Decision note" data-ai-writing="Replenishment decision note">
                   <button class="btn" type="submit" name="decision" value="approve">Approve</button>
                   <button class="btn btn-ghost" type="submit" name="decision" value="hold">Hold</button>
                   <button class="btn btn-ghost" type="submit" name="decision" value="reject">Reject</button>

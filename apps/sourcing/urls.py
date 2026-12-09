@@ -7,6 +7,7 @@ app_name = "sourcing"
 urlpatterns = [
     path("", views.sourcing_home, name="home"),
     path("rfq/new/", views.rfq_create, name="rfq_create"),
+    path("rfq/notes-draft/", views.api_rfq_notes_draft, name="api_rfq_notes_draft"),
     path("rfq/<uuid:public_id>/", views.rfq_detail, name="rfq_detail"),
     path(
         "rfq/<uuid:public_id>/quotations/new/",

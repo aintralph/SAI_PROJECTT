@@ -10,7 +10,8 @@
   <div class="actions"><span class="badge badge-neutral">{{ rfq.get_status_display }}</span></div>
 </div>
 
-<div class="cols">
+<div class="cols" data-ai-context-rfq="{{ rfq.reference }}"
+     data-ai-context-requisition="{{ rfq.requisition.reference }}">
   <div class="stack">
     <section class="panel">
       <div class="panel-head"><h2>Requisition lines</h2><span class="count">{{ requisition_line_rows|length }}</span></div>
@@ -52,10 +53,13 @@
           <thead><tr><th>Supplier</th><th>Reference</th><th>Total</th><th>Lead time</th><th>Warranty</th><th>Compliant</th><th>Status</th><th>Award</th></tr></thead>
           <tbody>
             {% for row in quotation_rows %}
-              <tr>
+              <tr data-ai-context-quotation="{{ row.quotation.reference }}"
+                  data-ai-context-quotation-total="{{ row.quotation.total_amount|currency_amount:row.quotation.currency }}"
+                  {% if row.lead_time %}data-ai-context-lead-time-days="{{ row.lead_time }}"{% endif %}
+                  data-ai-context-supplier="{{ row.quotation.supplier.name }}">
                 <td>{{ row.quotation.supplier.name }}</td>
                 <td>{{ row.quotation.reference }}</td>
-                <td>{{ row.quotation.total_amount|peso }}</td>
+                <td>{{ row.quotation.total_amount|currency_amount:row.quotation.currency }}</td>
                 <td>{{ row.lead_time }} day{{ row.lead_time|pluralize }}</td>
                 <td>{{ row.warranty }}</td>
                 <td>{% if row.compliant %}Yes{% else %}<span class="badge badge-neutral">No</span>{% endif %}</td>
@@ -65,7 +69,9 @@
                     <form method="post" action="{% url 'sourcing:award' rfq.public_id %}" class="inline">
                       {% csrf_token %}
                       <input type="hidden" name="quotation_id" value="{{ row.quotation.id }}">
-                      <input class="input" type="text" name="rationale" placeholder="Award rationale" required>
+                      <div class="field">
+                        <input class="input" type="text" name="rationale" placeholder="Award rationale" data-ai-writing="Quotation award rationale" required>
+                      </div>
                       <button class="btn" type="submit">Award</button>
                     </form>
                   {% else %}
@@ -99,7 +105,7 @@
       <section class="panel mt">
         <div class="panel-head"><h2>Award</h2></div>
         <div class="panel-body">
-          <p><b>{{ award.quotation.supplier.name }}</b> · {{ award.quotation.total_amount|peso }}</p>
+          <p><b>{{ award.quotation.supplier.name }}</b> · {{ award.quotation.total_amount|currency_amount:award.quotation.currency }}</p>
           <p class="hint">{{ award.rationale|default:"No rationale recorded." }}</p>
           {% if award.purchase_order %}
             <a class="btn" href="{{ award.purchase_order.get_absolute_url }}">Open {{ award.purchase_order.reference }}</a>

@@ -1,0 +1,5 @@
+<div class="field">
+  {{ field.label_tag }}
+  {{ field }}
+  {% if field.errors %}<div class="err" id="{{ field.auto_id }}_error">{{ field.errors }}</div>{% endif %}
+</div>

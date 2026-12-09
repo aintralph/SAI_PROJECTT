@@ -1,7 +1,7 @@
 """Sourcing state changes: RFQ, quotation capture, and award."""
 
 from datetime import datetime, time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
 
 from django.core.exceptions import ValidationError
@@ -102,21 +102,21 @@ def record_quotation(
     )
     if not requisition_lines:
         raise ValidationError("The requisition has no lines to quote.")
-    if Quotation.objects.filter(
-        rfq=rfq, supplier=supplier, reference=reference
-    ).exists():
-        raise ValidationError("This supplier quotation reference already exists.")
-
-    quotation = Quotation.objects.create(
-        tenant=rfq.tenant,
+    quotation, created = Quotation.objects.get_or_create(
         rfq=rfq,
         supplier=supplier,
         reference=reference,
-        currency=currency,
-        valid_until=valid_until,
-        notes=notes,
-        created_by=actor,
+        defaults={
+            "tenant": rfq.tenant,
+            "currency": currency,
+            "valid_until": valid_until,
+            "notes": notes,
+            "created_by": actor,
+        },
     )
+    if not created:
+        raise ValidationError("This supplier quotation reference already exists.")
+
     total = Decimal("0")
     for line in requisition_lines:
         data = line_data.get(line.id, {})
@@ -124,6 +124,8 @@ def record_quotation(
             unit_price = Decimal(str(data.get("unit_price") or "0"))
         except (InvalidOperation, TypeError, ValueError) as exc:
             raise ValidationError("Enter a valid unit price for every line.") from exc
+        if not unit_price.is_finite():
+            raise ValidationError("Enter a valid unit price for every line.")
         if unit_price < 0:
             raise ValidationError("Unit prices cannot be negative.")
         quantity = line.quantity
@@ -138,6 +140,11 @@ def record_quotation(
             notes=str(data.get("notes") or "")[:255],
         )
         total += quantity * unit_price
+    try:
+        total = total.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        Quotation._meta.get_field("total_amount").run_validators(total)
+    except (InvalidOperation, ValidationError) as exc:
+        raise ValidationError("The quotation total exceeds the supported amount.") from exc
     quotation.total_amount = total
     quotation.save(update_fields=["total_amount", "updated_at"])
     rfq.status = RFQ.Status.QUOTES_RECEIVED

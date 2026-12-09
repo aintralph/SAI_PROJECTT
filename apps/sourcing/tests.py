@@ -1,5 +1,7 @@
+import json
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -28,6 +30,7 @@ from apps.sourcing.services import (
     record_quotation,
 )
 from apps.workflow.models import WorkflowTask
+from common.ai import AIProviderError
 
 User = get_user_model()
 
@@ -195,6 +198,183 @@ class SourcingFlowTests(TestCase):
         self.client.login(username="requestor", password="test-pass")
         self.assertEqual(self.client.get(reverse("sourcing:home")).status_code, 403)
         self.assertEqual(self.client.get(reverse("purchasing:list")).status_code, 403)
+
+    def test_quotation_entry_preserves_lines_and_requires_an_explicit_price(self):
+        self.client.force_login(self.procurement)
+        self.line.specification = "Sealed, 25 mm bore"
+        self.line.save(update_fields=["specification"])
+        second_line = RequisitionLine.objects.create(
+            requisition=self.requisition,
+            line_no=2,
+            description="Oil",
+            quantity=Decimal("0.5"),
+            unit="L",
+        )
+        rfq = create_rfq(actor=self.procurement, requisition=self.requisition)
+        url = reverse("sourcing:quotation_create", args=[rfq.public_id])
+
+        page = self.client.get(url)
+        self.assertContains(page, '<p class="muted">4 pc requested</p>', count=1, html=True)
+        self.assertContains(page, "Sealed, 25 mm bore")
+        self.assertEqual(page.context["form"]["supplier"].value(), self.supplier.pk)
+        self.assertIsNone(page.context["quotation_rows"][0]["form"]["unit_price"].value())
+
+        first_price = f"unit_price_{self.line.pk}"
+        second_price = f"unit_price_{second_line.pk}"
+        data = {
+            "supplier": str(self.supplier.pk),
+            "reference": "Q-PRICING",
+            "currency": "usd",
+            "notes": "Supplier packaging confirmed",
+            first_price: "",
+            second_price: "0.0001",
+            f"warranty_{self.line.pk}": "12 months",
+            f"is_compliant_{self.line.pk}": "on",
+        }
+        invalid = self.client.post(url, data)
+        first_form = invalid.context["quotation_rows"][0]["form"]
+        second_form = invalid.context["quotation_rows"][1]["form"]
+        self.assertIn("unit_price", first_form.errors)
+        self.assertEqual(second_form["unit_price"].value(), "0.0001")
+        self.assertContains(invalid, "12 months")
+        self.assertContains(invalid, "Supplier packaging confirmed")
+        self.assertFalse(Quotation.objects.exists())
+
+        data[first_price] = "0"
+        saved = self.client.post(url, data)
+        self.assertRedirects(saved, rfq.get_absolute_url())
+        quotation = Quotation.objects.get()
+        self.assertEqual(quotation.currency, "USD")
+        self.assertEqual(quotation.total_amount, Decimal("0.0001"))
+        self.assertEqual(quotation.lines.get(requisition_line=self.line).unit_price, 0)
+        self.assertContains(self.client.get(rfq.get_absolute_url()), "USD 0.0001")
+
+        duplicate = self.client.post(url, data)
+        self.assertContains(duplicate, "This supplier quotation reference already exists.")
+        self.assertContains(duplicate, "Supplier packaging confirmed")
+        self.assertEqual(Quotation.objects.count(), 1)
+
+    def test_create_rfq_action_locks_requisition_and_allows_blank_deadline(self):
+        self.client.force_login(self.procurement)
+        other_requisition = self._draft_requisition()
+        submit_requisition(other_requisition, self.requester, "Please review")
+        approve_requisition(other_requisition, self.odm, "Approved")
+        action_url = (
+            f'{reverse("sourcing:rfq_create")}?requisition={self.requisition.public_id}'
+        )
+
+        home = self.client.get(reverse("sourcing:home"))
+        self.assertContains(home, f'href="{action_url}">Create RFQ')
+        response = self.client.get(action_url)
+        self.assertContains(response, self.requisition.reference)
+        self.assertNotContains(response, 'name="requisition"')
+        self.assertContains(response, "Quotation due date (optional)")
+        self.assertContains(response, "Deadline for suppliers to submit quotes.")
+        self.assertContains(response, "Items needed by")
+
+        invalid = self.client.post(action_url, {"due_at": "invalid", "notes": "Samples"})
+        self.assertContains(invalid, "Enter a valid date.")
+        self.assertNotContains(invalid, 'name="requisition"')
+        self.assertEqual(invalid.context["selected_requisition"], self.requisition)
+
+        response = self.client.post(
+            action_url,
+            {"requisition": str(other_requisition.pk), "notes": "Samples"},
+        )
+        rfq = RFQ.objects.get()
+        self.assertRedirects(response, rfq.get_absolute_url())
+        self.assertEqual(rfq.requisition, self.requisition)
+        self.assertIsNone(rfq.due_at)
+        self.assertEqual(rfq.notes, "Samples")
+        self.assertRedirects(self.client.get(action_url), reverse("sourcing:home"))
+
+    @patch("apps.sourcing.notes_ai.complete_json")
+    def test_rfq_notes_ai_uses_items_for_drafting_and_refinement(self, complete):
+        self.client.force_login(self.procurement)
+        self.line.specification = "Sealed bearing, 25 mm bore"
+        self.line.save(update_fields=["specification"])
+        url = reverse("sourcing:api_rfq_notes_draft")
+        requisition_id = str(self.requisition.public_id)
+        form_url = f'{reverse("sourcing:rfq_create")}?requisition={requisition_id}'
+        self.assertContains(self.client.get(form_url), f'data-notes-ai-url="{url}"')
+
+        complete.return_value = (
+            {
+                "notes": (
+                    "Quote 4.0000 pcs and 2.5000 units. Show prices in PHP, like ₱250.0000 "
+                    "or PHP 1,250.5000. Keep the 25.0000 mm bore and model MAT-4.0000 pcs."
+                )
+            },
+            "test",
+        )
+        response = self.client.post(
+            url, {"requisition": requisition_id, "due_at": "2026-12-15"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "notes": (
+                    "Quote 4 pcs and 2.5 units. Show prices in PHP, like ₱250 "
+                    "or PHP 1,250.5. Keep the 25.0000 mm bore and model MAT-4.0000 pcs."
+                )
+            },
+        )
+        payload = json.loads(complete.call_args.args[1])
+        self.assertEqual(payload["existing_notes"], "")
+        self.assertEqual(payload["quotation_deadline"], "2026-12-15")
+        self.assertEqual(payload["items"][0]["specification"], self.line.specification)
+        self.assertEqual(payload["items"][0]["quantity"], "4")
+        self.assertNotIn("estimated_unit_price", payload["items"][0])
+
+        current = "pls include packing details and material test cert"
+        refined = "Please include packing details and the material test certificate."
+        complete.return_value = (
+            {"notes": refined, "details_to_confirm": ["the proposed packaging method"]},
+            "test",
+        )
+        response = self.client.post(
+            url, {"requisition": requisition_id, "current": current},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(), {"notes": refined + "\n\nPlease confirm the proposed packaging method."}
+        )
+        payload = json.loads(complete.call_args.args[1])
+        self.assertEqual(payload["existing_notes"], current)
+        self.assertEqual(payload["items"][0]["specification"], self.line.specification)
+        self.assertNotIn("estimated_unit_price", payload["items"][0])
+        self.assertFalse(RFQ.objects.exists())
+
+    @patch("apps.sourcing.notes_ai.complete_json")
+    def test_rfq_notes_ai_checks_access_and_handles_provider_failure(self, complete):
+        url = reverse("sourcing:api_rfq_notes_draft")
+        self.client.force_login(self.odm)
+        response = self.client.post(url, {}, content_type="application/json")
+        self.assertEqual(response.status_code, 403)
+
+        self.client.force_login(self.procurement)
+        other_tenant = Tenant.objects.create(code="other", name="Other tenant")
+        other_request = Requisition.objects.create(
+            tenant=other_tenant,
+            requester=self.requester,
+            status=Requisition.Status.APPROVED,
+        )
+        response = self.client.post(
+            url, {"requisition": str(other_request.public_id)},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 404)
+        complete.assert_not_called()
+
+        complete.side_effect = AIProviderError("Provider diagnostic")
+        response = self.client.post(
+            url, {"current": "Include packing details"}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 502)
+        self.assertNotContains(response, "Provider diagnostic", status_code=502)
 
     def test_leads_have_readonly_sourcing_and_cannot_award(self):
         for username in ["sitelead", "strategiclead"]:
@@ -534,9 +714,15 @@ class SourcingFlowTests(TestCase):
             "Available stock covers the requested quantity on all standard items.",
         )
 
+        # The standalone form can preview a requisition and still change the selection.
+        form_url = reverse("sourcing:rfq_create")
+        preview = self.client.get(form_url, {"preview": self.requisition.pk})
+        self.assertContains(preview, 'name="requisition"')
+        self.assertContains(preview, "6205-2RS sealed deep groove ball bearing")
+
         # Once an RFQ is created, the SOURCING PR must no longer appear in the dropdown
         create_rfq(actor=self.procurement, requisition=self.requisition)
-        form_after = response = self.client.get(reverse("sourcing:rfq_create"))
+        form_after = self.client.get(form_url)
         self.assertNotIn(
             self.requisition,
             list(form_after.context["form"].fields["requisition"].queryset),

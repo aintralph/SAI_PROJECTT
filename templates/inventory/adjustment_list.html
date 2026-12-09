@@ -18,7 +18,11 @@
       <thead><tr><th>Reference</th><th>Warehouse</th><th>Material</th><th>Delta</th><th>Reason</th><th>Requested by</th><th>Status</th><th>Decision</th></tr></thead>
       <tbody>
         {% for adjustment in adjustments %}
-          <tr>
+          <tr data-ai-context-adjustment="{{ adjustment.reference }}"
+              data-ai-context-adjustment-reason="{{ adjustment.reason }}"
+              data-ai-context-warehouse="{{ adjustment.warehouse.name }}"
+              data-ai-context-material="{{ adjustment.material.code }} - {{ adjustment.material.name }}"
+              data-ai-context-quantity-delta="{{ adjustment.quantity_delta|clean_number }}">
             <td>{{ adjustment.reference }}</td>
             <td>{{ adjustment.warehouse.name }}</td>
             <td>{{ adjustment.material.code }} · {{ adjustment.material.name }}</td>
@@ -30,7 +34,7 @@
               {% if adjustment.status == "pending" and can_approve %}
                 <form method="post" action="{% url 'inventory:adjustment_action' adjustment.public_id %}" class="inline-form">
                   {% csrf_token %}
-                  <input class="input" type="text" name="note" placeholder="Reason / note">
+                  <input class="input" type="text" name="note" placeholder="Reason / note" data-ai-writing="Stock adjustment decision note">
                   <button class="btn" type="submit" name="decision" value="approve">Approve</button>
                   <button class="btn btn-ghost" type="submit" name="decision" value="reject">Reject</button>
                 </form>

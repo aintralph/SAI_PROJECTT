@@ -10,7 +10,10 @@
   <div class="actions"><span class="badge badge-neutral">{{ invoice.get_status_display }}</span></div>
 </div>
 
-<div class="cols">
+<div class="cols" data-ai-context-invoice-number="{{ invoice.invoice_number }}"
+     data-ai-context-quantity-invoiced="{{ invoice.quantity_invoiced|clean_number }}"
+     data-ai-context-purchase-order="{{ invoice.purchase_order.reference }}"
+     data-ai-context-supplier="{{ invoice.supplier.name }}" data-ai-context-delivery="{{ invoice.delivery.reference }}">
   <div class="stack">
     <section class="panel">
       <div class="panel-head"><h2>Invoice</h2></div>
@@ -121,7 +124,7 @@
             <input type="hidden" name="action" value="hand_off">
             <div class="field">
               <label for="handoff-note">Note</label>
-              <textarea class="input" id="handoff-note" name="note" rows="2"></textarea>
+              <textarea class="input" id="handoff-note" name="note" rows="2" data-ai-writing="Invoice handoff note"></textarea>
             </div>
             <button class="btn" type="submit">Hand off</button>
           </form>
@@ -151,7 +154,7 @@
             <input type="hidden" name="action" value="match">
             <div class="field">
               <label for="match-note">Notes</label>
-              <textarea class="input" id="match-note" name="note" rows="2"></textarea>
+              <textarea class="input" id="match-note" name="note" rows="2" data-ai-writing="Invoice matching note"></textarea>
             </div>
             <button class="btn" type="submit">Run match</button>
           </form>
@@ -168,7 +171,7 @@
             <input type="hidden" name="action" value="approve_payment">
             <div class="field">
               <label for="approval-note">Note</label>
-              <textarea class="input" id="approval-note" name="note" rows="2"></textarea>
+              <textarea class="input" id="approval-note" name="note" rows="2" data-ai-writing="Invoice approval note"></textarea>
             </div>
             <button class="btn" type="submit">Approve for payment</button>
           </form>
@@ -197,7 +200,7 @@
             </div>
             <div class="field">
               <label for="payment-note">Note</label>
-              <textarea class="input" id="payment-note" name="note" rows="2"></textarea>
+              <textarea class="input" id="payment-note" name="note" rows="2" data-ai-writing="Invoice payment note"></textarea>
             </div>
             <button class="btn" type="submit">Record payment</button>
           </form>
@@ -215,7 +218,7 @@
               <input type="hidden" name="action" value="dispute">
               <div class="field">
                 <label for="dispute-note">Dispute reason</label>
-                <textarea class="input" id="dispute-note" name="note" rows="2" required></textarea>
+                <textarea class="input" id="dispute-note" name="note" rows="2" data-ai-writing="Invoice dispute reason" required></textarea>
               </div>
               <button class="btn btn-ghost" type="submit">Dispute invoice</button>
             </form>
@@ -226,7 +229,7 @@
               <input type="hidden" name="action" value="hold">
               <div class="field">
                 <label for="hold-note">Hold reason</label>
-                <textarea class="input" id="hold-note" name="note" rows="2" required></textarea>
+                <textarea class="input" id="hold-note" name="note" rows="2" data-ai-writing="Invoice hold reason" required></textarea>
               </div>
               <button class="btn btn-ghost" type="submit">Place on hold</button>
             </form>
