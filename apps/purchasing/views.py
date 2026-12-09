@@ -49,7 +49,11 @@ def po_list(request):
     status = request.GET.get("status", "").strip()
     queryset = (
         PurchaseOrder.objects.filter(tenant=tenant)
-        .select_related("supplier", "requisition", "site")
+        .select_related("supplier", "requisition")
+        .only(
+            "public_id", "reference", "status", "total", "currency", "created_at",
+            "tenant_id", "supplier__name", "requisition__reference",
+        )
         .order_by("-created_at")
     )
     role = primary_role(request.user)

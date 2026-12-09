@@ -6,7 +6,9 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from apps.catalog.models import Material, Supplier
@@ -474,6 +476,23 @@ class SourcingFlowTests(TestCase):
         with self.settings(SAI_STRATEGIC_PO_LIMITS={self.tenant.code: {po.currency: str(po.total)}}):
             self.assertContains(self.client.get(po.get_absolute_url()), 'value="approve"')
             self.assertContains(self.client.get(reverse("workflow:tasks")), po.reference)
+
+    @override_settings(SAI_STRATEGIC_PO_LIMITS={})
+    def test_authority_queue_and_po_history_select_only_the_list_fields(self):
+        _, po = self._award()
+        po = approve_po(actor=self.site_lead, purchase_order=po)
+        reference = po.requisition.reference
+        supplier = po.supplier.name
+        self.client.login(username="strategiclead", password="test-pass")
+        for filters in ({"queue": "authority"}, {"view": "all"}):
+            with self.subTest(filters=filters), CaptureQueriesContext(connection) as queries:
+                response = self.client.get(reverse("purchasing:list"), filters)
+                self.assertContains(response, po.reference)
+                self.assertContains(response, reference)
+                self.assertContains(response, supplier)
+                self.assertFalse(any(
+                    '"evidence_reference"' in query["sql"] for query in queries
+                ))
 
     def _draft_requisition(self, *, urgent=False, source=""):
         requisition = Requisition.objects.create(
