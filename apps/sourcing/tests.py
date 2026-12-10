@@ -11,6 +11,7 @@ from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from apps.audit.models import AuditEvent
 from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
 from apps.integrations.models import OutboxEvent
@@ -186,9 +187,19 @@ class SourcingFlowTests(TestCase):
         self.assertEqual(response.status_code, 302)
         quotation = Quotation.objects.get(reference="Q-VIEW-1")
         self.assertEqual(quotation.total_amount, Decimal("440.0000"))
-        response = self.client.post(
-            reverse("sourcing:award", args=[rfq.public_id]),
-            {"quotation_id": str(quotation.pk), "rationale": "View award"},
+        award_client = Client(enforce_csrf_checks=True)
+        award_client.force_login(self.procurement)
+        award_url = reverse("sourcing:award", args=[rfq.public_id])
+        detail = award_client.get(rfq.get_absolute_url())
+        self.assertEqual(detail.status_code, 200)
+        award_form = detail.content.decode().partition(f'<form method="post" action="{award_url}"')[2]
+        award_form = award_form.partition("</form>")[0]
+        self.assertIn(f'name="quotation_id" value="{quotation.pk}"', award_form)
+        token = award_form.partition('name="csrfmiddlewaretoken" value="')[2].partition('"')[0]
+        self.assertTrue(token, "The award form must render its own CSRF input.")
+        response = award_client.post(
+            award_url,
+            {"quotation_id": str(quotation.pk), "rationale": "View award", "csrfmiddlewaretoken": token},
         )
         self.assertEqual(response.status_code, 302)
         po = PurchaseOrder.objects.get()
@@ -201,6 +212,80 @@ class SourcingFlowTests(TestCase):
         self.client.login(username="requestor", password="test-pass")
         self.assertEqual(self.client.get(reverse("sourcing:home")).status_code, 403)
         self.assertEqual(self.client.get(reverse("purchasing:list")).status_code, 403)
+
+    def test_rfq_creation_keeps_and_formats_the_full_multiline_rubric(self):
+        self.client.force_login(self.procurement)
+        url = reverse("sourcing:rfq_create")
+        page = self.client.get(url)
+        self.assertContains(page, '<textarea name="comparison_criteria"')
+        self.assertIsNone(page.context["form"].fields["comparison_criteria"].max_length)
+
+        criteria = (
+            "## Evaluation criteria\n\n1. **Price (40%)** - Compare quote totals.\n"
+            "2. **Technical compliance (25%)** - Verify the specification.\n\n"
+            "- Use <em>supplier evidence</em> as supplied.\n\n"
+            + "Verify the approved conditions against the full quotation. " * 20
+            + "Final approval remarks."
+        )
+        self.assertGreater(len(criteria), 1000)
+        response = self.client.post(
+            url, {"requisition": self.requisition.pk, "comparison_criteria": criteria}
+        )
+        rfq = RFQ.objects.get(requisition=self.requisition)
+        self.assertRedirects(response, rfq.get_absolute_url())
+        self.assertEqual(rfq.comparison_criteria, criteria)
+        detail = self.client.get(rfq.get_absolute_url())
+        self.assertContains(detail, "<h4>Evaluation criteria</h4>", html=True)
+        self.assertContains(
+            detail, '<li value="1"><strong>Price (40%)</strong> - Compare quote totals.</li>', html=True
+        )
+        self.assertContains(detail, "<ul><li>Use &lt;em&gt;supplier evidence&lt;/em&gt; as supplied.</li></ul>")
+        self.assertContains(detail, "Final approval remarks.")
+
+    def test_open_rfq_criteria_can_be_restored_with_an_audit_record(self):
+        legacy = (
+            "**Comparison Criteria Approval** Evaluate supplier quotations:1.**Price (40%)** "
+            "- Compare totals. 2. **Technical compliance (25%)** - Verify the specification. "
+            "**Total Weight: 100%** **Approval Remarks:** All submitted quotatio"
+        )
+        rfq = create_rfq(actor=self.procurement, requisition=self.requisition, comparison_criteria=legacy)
+        quotation = record_quotation(
+            actor=self.procurement,
+            rfq=rfq,
+            supplier=self.supplier,
+            reference="Q-CRITERIA",
+            line_data={self.line.pk: {"unit_price": "100"}},
+        )
+        url = reverse("sourcing:rfq_edit_criteria", args=[rfq.public_id])
+        self.client.force_login(self.site_lead)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, {"comparison_criteria": "Other criteria"}).status_code, 403)
+        detail = self.client.get(rfq.get_absolute_url())
+        self.assertContains(detail, "<strong>Comparison Criteria Approval</strong>", html=True)
+        self.assertContains(detail, '<li value="1"><strong>Price (40%)</strong> - Compare totals.</li>', html=True)
+        self.assertContains(detail, "<strong>Approval Remarks:</strong> All submitted quotatio")
+        self.assertNotContains(detail, "Edit criteria")
+
+        self.client.force_login(self.procurement)
+        self.assertContains(self.client.get(rfq.get_absolute_url()), "Edit criteria")
+        self.assertEqual(self.client.get(url).context["form"]["comparison_criteria"].value(), legacy)
+        revised = "1. Compare the total price.\n2. Confirm the complete supplier terms."
+        self.assertRedirects(self.client.post(url, {"comparison_criteria": revised}), rfq.get_absolute_url())
+        rfq.refresh_from_db()
+        self.assertEqual(rfq.comparison_criteria, revised)
+        self.assertEqual(rfq.status, RFQ.Status.QUOTES_RECEIVED)
+        self.client.post(url, {"comparison_criteria": revised})
+        event = AuditEvent.objects.get(action="rfq.criteria_updated", entity_id=rfq.reference)
+        self.assertEqual(event.before, {"comparison_criteria": legacy})
+        self.assertEqual(event.after, {"comparison_criteria": revised})
+
+        award_quotation(actor=self.procurement, rfq=rfq, quotation=quotation, rationale="Reviewed criteria")
+        self.assertRedirects(
+            self.client.post(url, {"comparison_criteria": "Changed after award"}), rfq.get_absolute_url()
+        )
+        rfq.refresh_from_db()
+        self.assertEqual(rfq.comparison_criteria, revised)
+        self.assertNotContains(self.client.get(rfq.get_absolute_url()), "Edit criteria")
 
     def test_quotation_entry_preserves_lines_and_requires_an_explicit_price(self):
         self.client.force_login(self.procurement)
@@ -266,6 +351,79 @@ class SourcingFlowTests(TestCase):
         self.assertContains(duplicate, "This supplier quotation reference already exists.")
         self.assertContains(duplicate, "Supplier packaging confirmed")
         self.assertEqual(Quotation.objects.count(), 1)
+
+    def test_rfq_comparison_displays_each_suppliers_material_terms(self):
+        self.line.specification = "Sealed, 25 mm bore"
+        self.line.save(update_fields=["specification"])
+        bracket = RequisitionLine.objects.create(
+            requisition=self.requisition,
+            line_no=2,
+            item_type=RequisitionLine.ItemType.NON_STANDARD,
+            description="Mounting bracket",
+            quantity=Decimal("2"),
+            unit="pc",
+            specification="304 stainless steel",
+        )
+        supplier_b = Supplier.objects.create(tenant=self.tenant, code="supplier-b", name="Supplier B")
+        rfq = create_rfq(actor=self.procurement, requisition=self.requisition)
+        quotation_a = record_quotation(
+            actor=self.procurement,
+            rfq=rfq,
+            supplier=self.supplier,
+            reference="Q-A",
+            currency="USD",
+            valid_until=date(2027, 1, 31),
+            evidence_reference="QUOTE-DOC-A",
+            notes="Freight is included",
+            line_data={
+                self.line.pk: {"unit_price": "95.50", "lead_time_days": 0, "warranty": "18 months"},
+                bracket.pk: {
+                    "unit_price": "17.25",
+                    "warranty": "6 months",
+                    "is_compliant": False,
+                    "notes": "Offered in aluminum",
+                },
+            },
+        )
+        record_quotation(
+            actor=self.procurement,
+            rfq=rfq,
+            supplier=supplier_b,
+            reference="Q-B",
+            line_data={
+                self.line.pk: {"unit_price": "1100", "lead_time_days": 2, "warranty": "24 months"},
+                bracket.pk: {"unit_price": "20", "warranty": "12"},
+            },
+        )
+
+        self.client.force_login(self.procurement)
+        response = self.client.get(rfq.get_absolute_url())
+        self.assertContains(response, '<details class="quotation-offer"', count=2)
+        html = response.content.decode()
+        offer_a, offer_b = (
+            html.split(f'data-ai-context-quotation="{reference}"', 1)[1].split("</details>", 1)[0]
+            for reference in ("Q-A", "Q-B")
+        )
+        for value in (
+            "Supplier A", "18 months", "6 months", "QUOTE-DOC-A", "Freight is included",
+            "2027-01-31", "Sealed, 25 mm bore", "304 stainless steel", "Offered in aluminum",
+            "Does not meet specification", f'name="quotation_id" value="{quotation_a.pk}"',
+            "<dt>Unit price</dt><dd>USD 95.5</dd>", "<dt>Line total</dt><dd>USD 34.5</dd>", "<dd>0 days</dd>",
+        ):
+            self.assertIn(value, offer_a)
+        self.assertNotIn("24 months", offer_a)
+        self.assertIn("Supplier B", offer_b)
+        self.assertIn("24 months", offer_b)
+        self.assertIn("<dd>Unspecified</dd>", offer_b)
+        self.assertIn("<dd>12<small>Unit unspecified</small></dd>", offer_b)
+        self.assertIn("<dt>Unit price</dt><dd>₱1,100</dd>", offer_b)
+        self.assertIn("<strong>₱4,440</strong>", offer_b)
+        self.assertNotIn("18 months", offer_b)
+
+        self.client.force_login(self.site_lead)
+        read_only = self.client.get(rfq.get_absolute_url())
+        self.assertContains(read_only, "24 months")
+        self.assertNotContains(read_only, 'name="quotation_id"')
 
     def test_quotation_supplier_search_uses_the_active_workspace_catalog(self):
         self.client.force_login(self.procurement)
@@ -466,6 +624,12 @@ class SourcingFlowTests(TestCase):
             ):
                 detail = self.client.get(po.get_absolute_url())
                 self.assertNotContains(detail, 'value="approve"')
+                self.assertContains(detail, "Awaiting confirmed authority")
+                self.assertContains(detail, f'{reverse("purchasing:list")}?queue=authority')
+                if po.currency in limits:
+                    self.assertContains(detail, "exceeds the Strategic Lead limit")
+                else:
+                    self.assertContains(detail, f"no {po.currency} approval limit configured")
                 self.assertNotContains(self.client.get(reverse("workflow:tasks")), po.reference)
                 self.client.post(
                     reverse("purchasing:action", args=[po.public_id]),
@@ -474,7 +638,9 @@ class SourcingFlowTests(TestCase):
                 po.refresh_from_db()
                 self.assertEqual(po.status, PurchaseOrder.Status.PENDING_STRATEGIC_LEAD)
         with self.settings(SAI_STRATEGIC_PO_LIMITS={self.tenant.code: {po.currency: str(po.total)}}):
-            self.assertContains(self.client.get(po.get_absolute_url()), 'value="approve"')
+            detail = self.client.get(po.get_absolute_url())
+            self.assertContains(detail, 'value="approve"')
+            self.assertNotContains(detail, "Awaiting confirmed authority")
             self.assertContains(self.client.get(reverse("workflow:tasks")), po.reference)
 
     @override_settings(SAI_STRATEGIC_PO_LIMITS={})

@@ -1,9 +1,13 @@
 """Base settings shared by every environment."""
 
+import json
 import os
+import re
 import sys
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -117,8 +121,31 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "identity:login"
 LOGIN_REDIRECT_URL = "dashboard:home"
 
+
+def _load_strategic_po_limits():
+    try:
+        limits_by_tenant = json.loads(
+            os.environ.get("SAI_STRATEGIC_PO_LIMITS", "{}"), parse_float=Decimal
+        )
+        if not isinstance(limits_by_tenant, dict):
+            raise ValueError
+        for limits in limits_by_tenant.values():
+            if not isinstance(limits, dict):
+                raise ValueError
+            for currency, amount in limits.items():
+                limit = Decimal(str(amount))
+                if not re.fullmatch(r"[A-Z]{3}", currency) or not limit.is_finite() or limit < 0:
+                    raise ValueError
+    except (InvalidOperation, ValueError) as exc:
+        raise ImproperlyConfigured(
+            "SAI_STRATEGIC_PO_LIMITS must map tenant codes to three-letter currency codes "
+            "and finite, nonnegative amounts."
+        ) from exc
+    return limits_by_tenant
+
+
 # Page 4 authorities are opt-in deployment policy. See RBAC_AUDIT.md.
-SAI_STRATEGIC_PO_LIMITS = {}
+SAI_STRATEGIC_PO_LIMITS = _load_strategic_po_limits()
 SAI_PAYMENT_OFFICERS = {}
 SAI_STOCKROOM_APPROVAL_TENANTS = ()
 SAI_DELIVERY_ACK_TENANTS = ()

@@ -18,6 +18,7 @@ from common.access import (
     can_view_requisition,
     po_approval_queue,
     primary_role,
+    strategic_po_limits,
 )
 
 from .models import PurchaseOrder
@@ -126,6 +127,16 @@ def po_detail(request, public_id):
     demo_quote = demo_events(tenant, REVISED_QUOTE).filter(aggregate_id=str(po.pk)).first() if can_manage_po(request.user) else None
     if not can_view_receiving(request.user):
         deliveries = deliveries.filter(status__in=Delivery.ACCEPTED_STATUSES)
+    can_approve = can_approve_po(request.user, po)
+    pending_final_approval = po.status == PurchaseOrder.Status.PENDING_STRATEGIC_LEAD
+    awaiting_authority = (
+        pending_final_approval
+        and primary_role(request.user) == ROLE_STRATEGIC_LEAD
+        and not can_approve
+    )
+    approval_limit = (
+        strategic_po_limits(request.user).get(po.currency) if awaiting_authority else None
+    )
     return render(
         request,
         "purchasing/detail.html",
@@ -133,11 +144,11 @@ def po_detail(request, public_id):
             "po": po,
             "demo_quote": demo_quote,
             "can_open_requisition": can_view_requisition(request.user, po.requisition),
-            "can_approve": can_approve_po(request.user, po),
-            "can_review_po": can_approve_po(request.user, po)
-            and po.status == PurchaseOrder.Status.PENDING_SITE_LEAD,
-            "can_final_approve": can_approve_po(request.user, po)
-            and po.status == PurchaseOrder.Status.PENDING_STRATEGIC_LEAD,
+            "can_approve": can_approve,
+            "can_review_po": can_approve and po.status == PurchaseOrder.Status.PENDING_SITE_LEAD,
+            "can_final_approve": can_approve and pending_final_approval,
+            "awaiting_authority": awaiting_authority,
+            "approval_limit": approval_limit,
             "can_send": po.status == PurchaseOrder.Status.APPROVED
             and can_manage_po(request.user),
             "can_acknowledge": po.status == PurchaseOrder.Status.SENT

@@ -1,6 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
 from django import template
+from django.contrib.humanize.templatetags.humanize import intcomma
 
 register = template.Library()
 
@@ -25,17 +26,26 @@ def clean_number(value):
     return text or "0"
 
 
-@register.filter
-def peso(value):
-    """Format a monetary value with the Philippine Peso sign."""
-
-    formatted = clean_number(value)
+def _currency_prefix(formatted, code):
+    if code != "PHP":
+        return f"{code} {formatted}"
     if formatted.startswith("-"):
         return f"-₱{formatted[1:]}"
     return f"₱{formatted}"
 
 
 @register.filter
+def peso(value):
+    """Format a monetary value with the Philippine Peso sign."""
+    return _currency_prefix(clean_number(value), "PHP")
+
+
+@register.filter
 def currency_amount(value, currency):
-    code = (currency or "PHP").upper()
-    return peso(value) if code == "PHP" else f"{code} {clean_number(value)}"
+    return _currency_prefix(clean_number(value), (currency or "PHP").upper())
+
+
+@register.filter
+def grouped_currency_amount(value, currency):
+    formatted = intcomma(clean_number(value), use_l10n=False)
+    return _currency_prefix(formatted, (currency or "PHP").upper())

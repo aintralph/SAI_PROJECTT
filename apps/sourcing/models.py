@@ -39,7 +39,7 @@ class RFQ(BaseModel):
     issued_at = models.DateTimeField(null=True, blank=True)
     due_at = models.DateField(null=True, blank=True)
     outreach_reference = models.CharField(max_length=255, blank=True)
-    comparison_criteria = models.CharField(max_length=1000, blank=True)
+    comparison_criteria = models.TextField(blank=True)
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

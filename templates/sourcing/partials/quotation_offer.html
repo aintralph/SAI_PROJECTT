@@ -1,0 +1,77 @@
+<details class="quotation-offer"
+         data-ai-context-quotation="{{ row.quotation.reference }}"
+         data-ai-context-quotation-total="{{ row.quotation.total_amount|currency_amount:row.quotation.currency }}"
+         {% if row.lead_time is not None %}data-ai-context-lead-time-days="{{ row.lead_time }}"{% endif %}
+         data-ai-context-supplier="{{ row.quotation.supplier.name }}">
+  <summary>
+    <span class="quotation-offer-supplier">
+      <strong>{{ row.quotation.supplier.name }}</strong>
+      <span class="quotation-offer-meta">{{ row.quotation.reference }} · {{ row.lines|length }} material{{ row.lines|length|pluralize }}</span>
+    </span>
+    <span class="quotation-offer-total">
+      <span class="quotation-offer-meta">Quote total</span>
+      <strong>{{ row.quotation.total_amount|grouped_currency_amount:row.quotation.currency }}</strong>
+    </span>
+    <span class="badge {% if row.quotation.is_selected %}badge-active{% else %}badge-neutral{% endif %}">{{ row.quotation.get_status_display }}</span>
+    <span class="quotation-offer-toggle" aria-hidden="true"></span>
+  </summary>
+
+  {% if row.lines %}
+    <ul class="quotation-offer-lines" role="list" aria-label="Materials offered by {{ row.quotation.supplier.name }} ({{ row.quotation.reference }})">
+      {% for line in row.lines %}
+        <li class="quotation-offer-line stack-sm">
+          <h3>{{ line.requisition_line.line_no }}. {{ line.requisition_line.display_description }}</h3>
+          <dl class="rfq-facts quotation-line-facts">
+            <div><dt>Quoted quantity</dt><dd>{{ line.quantity|clean_number }} {{ line.requisition_line.unit }}</dd></div>
+            <div><dt>Unit price</dt><dd>{{ line.unit_price|grouped_currency_amount:row.quotation.currency }}</dd></div>
+            <div><dt>Line total</dt><dd>{{ line.line_total|grouped_currency_amount:row.quotation.currency }}</dd></div>
+            <div>
+              <dt>Lead time</dt>
+              <dd>{% if line.lead_time_days is None %}Unspecified{% else %}{{ line.lead_time_days }} day{{ line.lead_time_days|pluralize }}{% endif %}</dd>
+            </div>
+            <div>
+              <dt>Warranty</dt>
+              <dd>{{ line.warranty|default:"Unspecified" }}{% if line.warranty.strip.isdecimal %}<small>Unit unspecified</small>{% endif %}</dd>
+            </div>
+          </dl>
+          {% if line.requisition_line.specification or line.notes or not line.is_compliant %}
+            <dl class="rfq-facts quotation-line-notes">
+              {% if line.requisition_line.specification %}
+                <div><dt>Requested specification</dt><dd>{{ line.requisition_line.specification|linebreaksbr }}</dd></div>
+              {% endif %}
+              {% if not line.is_compliant %}
+                <div><dt>Technical compliance</dt><dd class="quotation-compliance-warning">Does not meet specification</dd></div>
+              {% endif %}
+              {% if line.notes %}<div><dt>Line notes</dt><dd>{{ line.notes|linebreaksbr }}</dd></div>{% endif %}
+            </dl>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="panel-body muted">No material lines recorded for this quotation.</p>
+  {% endif %}
+
+  <div class="panel-body stack-sm quotation-offer-terms">
+    <dl class="rfq-facts quotation-term-facts">
+      {% if row.lines|length > 1 and row.lead_time is not None %}
+        <div><dt>Longest stated lead time</dt><dd>{{ row.lead_time }} day{{ row.lead_time|pluralize }}</dd></div>
+      {% endif %}
+      <div><dt>Valid until</dt><dd>{{ row.quotation.valid_until|date:"Y-m-d"|default:"Unspecified" }}</dd></div>
+      <div><dt>Quote evidence</dt><dd>{{ row.quotation.evidence_reference|default:"Pending evidence reference" }}</dd></div>
+      {% if row.quotation.notes %}<div class="quotation-quote-notes"><dt>Quote notes</dt><dd>{{ row.quotation.notes|linebreaksbr }}</dd></div>{% endif %}
+    </dl>
+    {% if can_award %}
+      <form method="post" action="{% url 'sourcing:award' rfq.public_id %}" class="quotation-offer-award field"
+            aria-label="Award {{ row.quotation.reference }} from {{ row.quotation.supplier.name }}">
+        {% csrf_token %}
+        <input type="hidden" name="quotation_id" value="{{ row.quotation.id }}">
+        <label for="award-rationale-{{ row.quotation.id }}">Award rationale</label>
+        <div class="quotation-offer-award-controls">
+          <input class="input" type="text" id="award-rationale-{{ row.quotation.id }}" name="rationale" data-ai-writing="Quotation award rationale" required>
+          <button class="btn btn-primary" type="submit">Award</button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+</details>

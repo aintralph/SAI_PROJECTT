@@ -84,6 +84,31 @@ def create_rfq(*, actor, requisition, due_at=None, notes="", comparison_criteria
 
 
 @transaction.atomic
+def update_rfq_criteria(*, actor, rfq, comparison_criteria):
+    require_procurement(actor)
+    rfq = RFQ.objects.select_for_update().get(pk=rfq.pk)
+    if rfq.tenant_id != actor.profile.tenant_id:
+        raise ValidationError("This RFQ is outside your workspace.")
+    if not rfq.is_open:
+        raise ValidationError("Only an open RFQ's comparison criteria can be updated.")
+    previous = rfq.comparison_criteria
+    if previous == comparison_criteria:
+        return
+    rfq.comparison_criteria = comparison_criteria
+    rfq.save(update_fields=["comparison_criteria", "updated_at"])
+    record_event(
+        actor=actor,
+        tenant=rfq.tenant,
+        action="rfq.criteria_updated",
+        entity_type="rfq",
+        entity_id=rfq.reference,
+        summary=f"Updated comparison criteria for {rfq.reference}",
+        before={"comparison_criteria": previous},
+        after={"comparison_criteria": comparison_criteria},
+    )
+
+
+@transaction.atomic
 def record_rfq_outreach(*, actor, rfq, reference):
     require_procurement(actor)
     rfq = RFQ.objects.select_for_update().get(pk=rfq.pk)

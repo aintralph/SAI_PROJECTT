@@ -133,7 +133,7 @@
         </div>
       </section>
     {% endif %}
-    {% if can_approve or can_send or can_acknowledge %}
+    {% if can_approve or awaiting_authority or can_send or can_acknowledge %}
     <section class="panel mt">
       <div class="panel-head"><h2>Actions</h2></div>
       <div class="panel-body stack-sm">
@@ -150,6 +150,18 @@
               <button class="btn btn-danger" name="action" value="reject" type="submit">Reject</button>
             </div>
           </form>
+        {% elif awaiting_authority %}
+          <div class="alert alert-warning">
+            <div>
+              <b>Awaiting confirmed authority</b><br>
+              {% if approval_limit is None %}
+                This workspace has no {{ po.currency }} approval limit configured for Strategic Leads.
+              {% else %}
+                This PO totals {{ po.total|grouped_currency_amount:po.currency }} and exceeds the Strategic Lead limit of {{ approval_limit|grouped_currency_amount:po.currency }}.
+              {% endif %}
+            </div>
+          </div>
+          <div><a class="btn btn-ghost btn-sm" href="{% url 'purchasing:list' %}?queue=authority">View orders awaiting authority</a></div>
         {% elif can_send %}
           <form method="post" action="{% url 'purchasing:action' po.public_id %}">
             {% csrf_token %}

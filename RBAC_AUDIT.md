@@ -36,7 +36,7 @@ The defaults in [config/settings/base.py](config/settings/base.py) leave these e
 
 | Setting | Approved scope |
 | --- | --- |
-| `SAI_STRATEGIC_PO_LIMITS` | Maps a tenant code to currency codes and inclusive maximum PO amounts. Final approval stays pending when a limit is missing or exceeded. |
+| `SAI_STRATEGIC_PO_LIMITS` | Maps a tenant code to currency codes and inclusive maximum PO amounts. Deployment settings can load the mapping from the JSON environment variable of the same name. Final approval stays pending when a limit is missing or exceeded. |
 | `SAI_PAYMENT_OFFICERS` | Maps a tenant code to the database IDs of verified Finance accounts. The primary Finance role is required on every request. |
 | `SAI_STOCKROOM_APPROVAL_TENANTS` | Enables the existing replenishment and adjustment approval and issue-dispute workflow in explicitly approved tenants. Enable only where the tenant has confirmed that full scope and segregation of duties. |
 | `SAI_DELIVERY_ACK_TENANTS` | Enables the legacy My deliveries tab and owner-only delivery acceptance or dispute when a tenant has confirmed that extra role scope. |

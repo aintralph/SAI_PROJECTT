@@ -28,5 +28,6 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 AI_ENABLED = False
 AI_PROVIDER = "null"
 AI_API_KEY = ""
+SAI_STRATEGIC_PO_LIMITS = {}
 
 DEBUG = False

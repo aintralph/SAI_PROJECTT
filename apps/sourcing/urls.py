@@ -10,6 +10,7 @@ urlpatterns = [
     path("rfq/notes-draft/", views.api_rfq_notes_draft, name="api_rfq_notes_draft"),
     path("rfq/<uuid:public_id>/supplier-brief/", views.supplier_brief, name="supplier_brief"),
     path("rfq/<uuid:public_id>/outreach/", views.record_outreach, name="record_outreach"),
+    path("rfq/<uuid:public_id>/criteria/", views.rfq_edit_criteria, name="rfq_edit_criteria"),
     path("rfq/<uuid:public_id>/", views.rfq_detail, name="rfq_detail"),
     path(
         "rfq/<uuid:public_id>/quotations/new/",

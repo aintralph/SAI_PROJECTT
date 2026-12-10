@@ -48,11 +48,11 @@
               <p class="hint line-ai-status" role="status" data-rfq-notes-ai-status></p>
               {% if form.notes.errors %}<div class="err">{{ form.notes.errors }}</div>{% endif %}
             </div>
-            <div class="field">
+            <div class="field role-field">
               {{ form.comparison_criteria.label_tag }}
               {{ form.comparison_criteria }}
               {{ form.comparison_criteria.errors }}
-              <p class="hint">{{ form.comparison_criteria.help_text }}</p>
+              <p class="hint" id="{{ form.comparison_criteria.auto_id }}_helptext">{{ form.comparison_criteria.help_text }}</p>
             </div>
           </div>
         </div>

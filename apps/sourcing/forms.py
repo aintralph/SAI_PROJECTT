@@ -13,11 +13,27 @@ def eligible_rfq_requisitions(tenant):
     )
 
 
-class RFQForm(forms.ModelForm):
+class RFQCriteriaForm(forms.ModelForm):
     class Meta:
         model = RFQ
+        fields = ["comparison_criteria"]
+        labels = {"comparison_criteria": "Approved comparison criteria"}
+        help_texts = {
+            "comparison_criteria": "Enter the client-approved criteria or policy reference. "
+            "Put each criterion on its own line for a readable list."
+        }
+        widgets = {
+            "comparison_criteria": forms.Textarea(
+                attrs={"class": "input", "rows": 7, "data-ai-writing-custom": ""}
+            )
+        }
+
+
+class RFQForm(RFQCriteriaForm):
+    class Meta(RFQCriteriaForm.Meta):
         fields = ["requisition", "due_at", "notes", "comparison_criteria"]
         widgets = {
+            **RFQCriteriaForm.Meta.widgets,
             "due_at": forms.DateInput(attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3, "data-ai-writing-custom": ""}),
         }
@@ -35,8 +51,6 @@ class RFQForm(forms.ModelForm):
         self.fields["due_at"].label = "Quotation due date (optional)"
         self.fields["due_at"].help_text = "Deadline for suppliers to submit quotes."
         self.fields["notes"].label = "Notes / supplier instructions"
-        self.fields["comparison_criteria"].label = "Approved comparison criteria"
-        self.fields["comparison_criteria"].help_text = "Enter the client-approved criteria or policy reference used to compare the actual offers."
         self.fields["notes"].widget.attrs.setdefault(
             "placeholder",
             "Include delivery terms, sample requirements, or food-safety/technical documents.",

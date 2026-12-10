@@ -5,11 +5,11 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Case, DecimalField, F, IntegerField, Sum, Value, When
+from django.db.models import Case, DecimalField, F, IntegerField, Prefetch, Sum, Value, When
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.catalog.models import Supplier
 from apps.inventory.models import StockBalance
@@ -20,10 +20,11 @@ from apps.requisitions.models import Requisition
 from common.access import can_manage_sourcing, can_view_sourcing
 from common.ai import AIProviderError
 
-from .forms import QuotationForm, QuotationLineForm, RFQForm, eligible_rfq_requisitions
-from .models import Quotation, RFQ
+from .criteria import render_comparison_criteria
+from .forms import QuotationForm, QuotationLineForm, RFQCriteriaForm, RFQForm, eligible_rfq_requisitions
+from .models import Quotation, QuotationLine, RFQ
 from .notes_ai import draft_supplier_instructions
-from .services import award_quotation, create_rfq, record_quotation, record_rfq_outreach
+from .services import award_quotation, create_rfq, record_quotation, record_rfq_outreach, update_rfq_criteria
 
 
 def _tenant(request):
@@ -287,8 +288,17 @@ def rfq_detail(request, public_id):
     rfq = get_object_or_404(
         RFQ.objects.select_related("requisition", "buyer").prefetch_related(
             "requisition__lines__material",
-            "quotations__supplier",
-            "quotations__lines",
+            Prefetch(
+                "quotations",
+                queryset=Quotation.objects.select_related("supplier").prefetch_related(
+                    Prefetch(
+                        "lines",
+                        queryset=QuotationLine.objects.select_related(
+                            "requisition_line__material"
+                        ),
+                    )
+                ),
+            ),
         ),
         public_id=public_id,
         tenant=tenant,
@@ -300,12 +310,10 @@ def rfq_detail(request, public_id):
         quotation_rows.append(
             {
                 "quotation": quotation,
+                "lines": lines,
                 "lead_time": max(
                     (line.lead_time_days for line in lines if line.lead_time_days is not None),
                     default=None,
-                ),
-                "warranty": next(
-                    (line.warranty for line in lines if line.warranty), "—"
                 ),
             }
         )
@@ -342,21 +350,48 @@ def rfq_detail(request, public_id):
         }
         for line in requisition_lines
     ]
+    can_manage = can_manage_sourcing(request.user)
     return render(
         request,
         "sourcing/rfq_detail.html",
         {
             "rfq": rfq,
             "award": award,
+            "comparison_criteria_html": render_comparison_criteria(rfq.comparison_criteria),
             "requisition_lines": requisition_lines,
             "requisition_line_rows": requisition_line_rows,
-            "can_award": can_manage_sourcing(request.user)
-            and rfq.is_open
-            and award is None,
-            "can_manage_sourcing": can_manage_sourcing(request.user),
+            "can_award": can_manage and rfq.is_open and award is None,
+            "can_manage_sourcing": can_manage,
             "quotation_rows": quotation_rows,
         },
     )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def rfq_edit_criteria(request, public_id):
+    _require_sourcing_manage(request.user)
+    rfq = get_object_or_404(RFQ, public_id=public_id, tenant=_tenant(request))
+    if not rfq.is_open:
+        messages.error(request, "Only an open RFQ's comparison criteria can be updated.")
+        return redirect(rfq)
+
+    is_post = request.method == "POST"
+    form = RFQCriteriaForm(request.POST if is_post else None, instance=rfq)
+    if is_post and form.is_valid():
+        try:
+            update_rfq_criteria(
+                actor=request.user,
+                rfq=rfq,
+                comparison_criteria=form.cleaned_data["comparison_criteria"],
+            )
+        except ValidationError as exc:
+            form.add_error(None, exc)
+        else:
+            messages.success(request, "Comparison criteria saved.")
+            return redirect(rfq)
+
+    return render(request, "sourcing/rfq_criteria_form.html", {"form": form, "rfq": rfq})
 
 
 @login_required
