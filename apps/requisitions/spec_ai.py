@@ -3,7 +3,7 @@
 import json
 from decimal import Decimal, InvalidOperation
 
-from common.ai import AIProviderError, complete_json
+from common.ai import complete_json
 from common.ai_refinement import DRAFT_RULES, REFINEMENT_RULES, include_details_to_confirm
 from common.templatetags.formatting import clean_number
 
@@ -116,11 +116,8 @@ def draft_justification(*, lines, urgency="no", needed_by="", current=""):
         + "\n\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
     )
-    parsed, provider = complete_json(system, user)
-    justification = parsed.get("justification")
-    if not isinstance(justification, str) or not justification.strip():
-        raise AIProviderError("The AI response did not include a justification.")
-    justification = justification.strip()
+    parsed, provider = complete_json(system, user, text_field="justification")
+    justification = parsed["justification"].strip()
     text = include_details_to_confirm(justification, parsed) if current else justification[:2000]
     return text, provider
 
@@ -164,11 +161,8 @@ def draft_specification(
             + json.dumps(payload, ensure_ascii=False, indent=2)
         )
 
-    parsed, provider = complete_json(system, user)
-    specification = parsed.get("specification")
-    if not isinstance(specification, str) or not specification.strip():
-        raise AIProviderError("The AI response did not include a specification.")
-    specification = specification.strip()
+    parsed, provider = complete_json(system, user, text_field="specification")
+    specification = parsed["specification"].strip()
     if not current:
         return specification[:2000], provider
 

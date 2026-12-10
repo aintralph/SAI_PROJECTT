@@ -1,6 +1,8 @@
 from decimal import Decimal
 import json
+import logging
 import re
+from urllib.error import HTTPError, URLError
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -24,7 +26,7 @@ from common.access import (
     can_view_requisition_list,
     user_capabilities,
 )
-from common.ai import AIProviderError
+from common.ai import AIProviderError, AIResponseFormatError
 
 from .forms import RequisitionForm, RequisitionLineFormSet
 from .models import Requisition, RequisitionLine
@@ -36,6 +38,9 @@ from .services import (
     submit_requisition,
 )
 from .spec_ai import draft_justification, draft_specification
+
+
+logger = logging.getLogger(__name__)
 
 
 def _require_requisition_access(user):
@@ -331,6 +336,32 @@ def _ai_lines_with_catalog(tenant, lines):
     return result
 
 
+def _requisition_ai_error(request, field, exc):
+    cause = exc.__cause__
+    message = "AI couldn't finish the suggestion."
+    if isinstance(exc, AIResponseFormatError):
+        reason = "response_format"
+        message = f"AI didn't return a usable {field}."
+    elif isinstance(exc, TimeoutError) or (
+        isinstance(cause, URLError) and isinstance(cause.reason, TimeoutError)
+    ):
+        reason = "timeout"
+        message = "AI took too long to respond."
+    elif isinstance(cause, HTTPError):
+        reason = f"provider_http_{cause.code}"
+    elif isinstance(cause, URLError):
+        reason = "network_error"
+    else:
+        reason = "provider_error"
+    logger.warning(
+        "Requisition AI suggestion failed field=%s request_id=%s reason=%s",
+        field,
+        getattr(request, "request_id", None),
+        reason,
+    )
+    return JsonResponse({"error": f"{message} Your text is still here. Try again."}, status=502)
+
+
 @login_required
 @require_POST
 def api_justification_draft(request):
@@ -355,8 +386,8 @@ def api_justification_draft(request):
         )
     except ValidationError as exc:
         return JsonResponse({"error": exc.messages[0]}, status=400)
-    except AIProviderError as exc:
-        return JsonResponse({"error": str(exc)}, status=502)
+    except (AIProviderError, TimeoutError) as exc:
+        return _requisition_ai_error(request, "justification", exc)
     return JsonResponse(
         {"justification": justification, "provider": provider}
     )
@@ -388,8 +419,8 @@ def api_spec_draft(request):
         )
     except ValidationError as exc:
         return JsonResponse({"error": exc.messages[0]}, status=400)
-    except AIProviderError as exc:
-        return JsonResponse({"error": str(exc)}, status=502)
+    except (AIProviderError, TimeoutError) as exc:
+        return _requisition_ai_error(request, "specification", exc)
     return JsonResponse(
         {"specification": specification, "provider": provider}
     )

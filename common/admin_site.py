@@ -46,7 +46,7 @@ class TenantAdminScope(WorkspaceAdminPermissions):
     def get_list_filter(self, request):
         return [
             (field, admin.RelatedOnlyFieldListFilter)
-            if self.model._meta.get_field(field).is_relation else field
+            if isinstance(field, str) and self.model._meta.get_field(field).is_relation else field
             for field in super().get_list_filter(request)
         ]
 

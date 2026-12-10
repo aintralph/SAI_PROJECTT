@@ -16,20 +16,37 @@ class AIProviderError(Exception):
     pass
 
 
+class AIResponseFormatError(AIProviderError):
+    """The provider answered without the expected JSON content."""
+
+
 def _setting(name, default=""):
     return getattr(settings, f"AI_{name}", default)
 
 
 def _extract_json(content):
-    content = (content or "").strip()
-    if content.startswith("```"):
-        lines = content.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].startswith("```"):
-            lines = lines[:-1]
-        content = "\n".join(lines).strip()
-    return json.loads(content)
+    if not isinstance(content, str):
+        raise AIResponseFormatError("The AI response did not contain a JSON object.")
+    content = content.strip().lstrip("\ufeff").lstrip()
+    if content.startswith("<think>"):
+        _, _, content = content.partition("</think>")
+        content = content.lstrip()
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
+        # Some models wrap an otherwise valid object in a code fence or a short preamble.
+        start = content.find("{")
+        if start < 0 or "[" in content[:start]:
+            raise AIResponseFormatError("The AI response did not contain a JSON object.") from None
+        try:
+            parsed, end = json.JSONDecoder().raw_decode(content, start)
+        except json.JSONDecodeError as exc:
+            raise AIResponseFormatError("The AI response did not contain a complete JSON object.") from exc
+        if any(character in content[end:] for character in "{}"):
+            raise AIResponseFormatError("The AI response contained multiple JSON objects.")
+    if not isinstance(parsed, dict):
+        raise AIResponseFormatError("The AI response did not contain a JSON object.")
+    return parsed
 
 
 def _chat_completions_url(endpoint):
@@ -98,13 +115,7 @@ class HttpProvider:
             content = body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise AIProviderError(f"AI response could not be parsed: {exc}") from exc
-        try:
-            parsed = _extract_json(content)
-        except (TypeError, ValueError) as exc:
-            raise AIProviderError("AI response was not valid JSON.") from exc
-        if not isinstance(parsed, dict):
-            raise AIProviderError("AI response was not a JSON object.")
-        return parsed, latency_ms
+        return _extract_json(content), latency_ms
 
 
 class AnthropicProvider:
@@ -153,25 +164,22 @@ class AnthropicProvider:
             raise AIProviderError(str(exc.reason)) from exc
         latency_ms = int((time.monotonic() - started) * 1000)
         try:
-            body = json.loads(raw)
-            blocks = body.get("content", [])
+            blocks = json.loads(raw)["content"]
             if isinstance(blocks, str):
                 content = blocks
-            else:
+            elif isinstance(blocks, list):
                 content = "".join(
-                    block.get("text", "")
+                    block["text"]
                     for block in blocks
                     if isinstance(block, dict)
+                    and block.get("type", "text") == "text"
+                    and isinstance(block.get("text"), str)
                 )
-        except (TypeError, ValueError) as exc:
+            else:
+                content = ""
+        except (KeyError, TypeError, ValueError) as exc:
             raise AIProviderError(f"AI response could not be parsed: {exc}") from exc
-        try:
-            parsed = _extract_json(content)
-        except (TypeError, ValueError) as exc:
-            raise AIProviderError("AI response was not valid JSON.") from exc
-        if not isinstance(parsed, dict):
-            raise AIProviderError("AI response was not a JSON object.")
-        return parsed, latency_ms
+        return _extract_json(content), latency_ms
 
 
 def _provider_kind():
@@ -204,11 +212,28 @@ def get_provider():
     return None
 
 
-def complete_json(system, user):
+def complete_json(system, user, *, text_field=None):
     provider = get_provider()
     if provider is None:
         raise AIProviderError(
             "AI is not configured. Set AI_PROVIDER, AI_ENDPOINT, and AI_API_KEY."
         )
-    parsed, _latency_ms = provider.complete(system, user)
-    return parsed, provider.name
+    system += (
+        "\n\nReturn exactly one complete JSON object with the requested keys. "
+        "Use JSON double quotes and escape line breaks within string values."
+    )
+    if text_field:
+        system += f' Include a nonempty JSON string under the key "{text_field}".'
+
+    for attempt in range(2):
+        try:
+            parsed, _latency_ms = provider.complete(system, user)
+            if text_field:
+                value = parsed.get(text_field)
+                if not isinstance(value, str) or not value.strip():
+                    raise AIResponseFormatError(f'The AI response lacked usable text for "{text_field}".')
+            return parsed, provider.name
+        except AIResponseFormatError:
+            if attempt:
+                raise
+            system += " The previous answer did not match those requirements. Reply with only compact JSON."

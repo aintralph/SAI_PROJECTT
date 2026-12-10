@@ -65,6 +65,31 @@ body.login {
   color: var(--header-link-color);
 }
 
+.material-group summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.material-group summary:focus-visible {
+  outline: 3px solid var(--flat-focus);
+  outline-offset: 2px;
+}
+
+.material-group ul {
+  margin: .5rem 0 0;
+  padding-inline-start: 1.25rem;
+}
+
+.material-group li {
+  margin: .25rem 0;
+}
+
+.material-group-meta {
+  color: var(--body-quiet-color);
+  font-weight: 400;
+  margin-inline-start: .4rem;
+}
+
 h1,
 h2,
 h3 {

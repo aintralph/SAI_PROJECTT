@@ -212,6 +212,67 @@ class RequisitionAccessTests(TestCase):
         dash_topbar_html = dash_req.content.decode().split("</header>")[0]
         self.assertNotIn(create_href, dash_topbar_html)
 
+    @patch("common.ai.get_provider")
+    def test_requisition_ai_reports_repeat_format_failure_without_provider_text(self, get_provider):
+        from common.ai import AIResponseFormatError
+
+        self.client.force_login(self.requestor)
+        provider = get_provider.return_value
+        provider.complete.side_effect = AIResponseFormatError("Provider-only diagnostic")
+        for route in ("api_spec_draft", "api_justification_draft"):
+            with self.subTest(route=route):
+                with self.assertLogs("apps.requisitions.views", level="WARNING") as logs:
+                    response = self.client.post(
+                        reverse(f"requisitions:{route}"),
+                        {"current": "Confirm the seal"},
+                        content_type="application/json",
+                    )
+                self.assertContains(response, "Your text is still here.", status_code=502)
+                self.assertNotContains(response, "Provider-only diagnostic", status_code=502)
+                self.assertIn("reason=response_format", logs.output[0])
+                self.assertIn(f"request_id={response.headers['X-Request-ID']}", logs.output[0])
+                self.assertNotIn("Provider-only diagnostic", logs.output[0])
+                self.assertNotIn("Confirm the seal", logs.output[0])
+        self.assertEqual(provider.complete.call_count, 4)
+
+    @patch("common.ai.get_provider")
+    def test_urgent_justification_refinement_retries_a_response_without_usable_text(self, get_provider):
+        self.client.force_login(self.requestor)
+        provider = get_provider.return_value
+        provider.name = "test"
+        current = "Packing supplies running low."
+        refined = "Cartons are needed to replenish packing supplies by 2026-12-15."
+        for incomplete in ({"text": refined}, {"justification": " "}):
+            with self.subTest(incomplete=incomplete):
+                provider.complete.reset_mock()
+                provider.complete.side_effect = [
+                    (incomplete, 100),
+                    ({"justification": refined}, 100),
+                ]
+                response = self.client.post(
+                    reverse("requisitions:api_justification_draft"),
+                    {
+                        "current": current,
+                        "urgency": "yes",
+                        "needed_by": "2026-12-15",
+                        "lines": [{"item": "Cartons", "quantity": "10.0000", "unit": "pc"}],
+                    },
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["justification"], refined)
+                first, retry = [call.args for call in provider.complete.call_args_list]
+                self.assertEqual(first[1], retry[1])
+                self.assertIn('nonempty JSON string under the key "justification"', retry[0])
+                self.assertEqual(
+                    json.loads(retry[1].split("\n\n", 1)[1]),
+                    {
+                        "existing_justification": current,
+                        "needed_by": "2026-12-15",
+                        "lines": [{"item": "Cartons", "quantity": "10", "unit": "pc"}],
+                    },
+                )
+
     @patch("apps.requisitions.spec_ai.complete_json")
     def test_specification_ai_uses_item_context_to_complete_short_text(self, complete):
         self.client.force_login(self.requestor)

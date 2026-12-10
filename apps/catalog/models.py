@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models.functions import Lower, Trim
 
 from common.models import BaseModel
 
@@ -37,13 +38,30 @@ class Material(BaseModel):
     unit = models.CharField(max_length=24, default="pc")
     is_non_standard = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
+    consolidated_into = models.ForeignKey(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="archived_duplicates",
+        verbose_name="Standard catalog material",
+    )
 
     class Meta(BaseModel.Meta):
         ordering = ["name"]
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "code"], name="unique_material_code_per_tenant"
-            )
+            ),
+            models.CheckConstraint(
+                condition=models.Q(consolidated_into__isnull=True)
+                | models.Q(is_active=False, is_non_standard=True),
+                name="material_duplicate_is_archived",
+            ),
+        ]
+        indexes = [
+            models.Index(models.F("tenant"), Lower(Trim("name")), name="material_tenant_group_idx"),
         ]
 
     def __str__(self):
