@@ -44,16 +44,16 @@
               <td colspan="4">
                 <fieldset class="inspection-rejection"{% if not entry.show_rejection %} disabled{% endif %}>
                   <legend>Rejection details</legend>
-                  <div class="form-grid">
+                  <div class="stack">
                     <div class="field">
                       <label for="reason-{{ line.id }}">Rejection reason</label>
-                      <input class="input" type="text" id="reason-{{ line.id }}" name="reason_{{ line.id }}"
-                             value="{{ entry.reason|default:'' }}" data-ai-writing="Inspection rejection reason">
+                      <textarea class="input" id="reason-{{ line.id }}" name="reason_{{ line.id }}" rows="4"
+                                data-ai-writing="Inspection rejection reason">{{ entry.reason|default:'' }}</textarea>
                     </div>
                     <div class="field">
                       <label for="notes-{{ line.id }}">Notes</label>
-                      <input class="input" type="text" id="notes-{{ line.id }}" name="notes_{{ line.id }}"
-                             value="{{ entry.notes|default:'' }}" data-ai-writing="Inspection rejection notes">
+                      <textarea class="input" id="notes-{{ line.id }}" name="notes_{{ line.id }}" rows="4"
+                                data-ai-writing="Inspection rejection notes">{{ entry.notes|default:'' }}</textarea>
                     </div>
                   </div>
                 </fieldset>

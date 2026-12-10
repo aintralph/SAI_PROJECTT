@@ -474,3 +474,10 @@ textarea.line-field-spec .input,
   padding: 0;
   font-weight: 700;
 }
+
+.inspection-rejection textarea.input {
+  width: 100%;
+  height: auto;
+  min-height: 7rem;
+  resize: vertical;
+}

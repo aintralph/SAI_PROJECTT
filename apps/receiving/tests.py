@@ -324,6 +324,7 @@ class ReceivingFlowTests(TestCase):
         self.assertContains(initial, '<fieldset class="inspection-rejection" disabled>', count=2)
         self.assertNotContains(initial, "<th>Rejection reason</th>")
 
+        rejection_notes = "Photo REF-123\nSeal detached along the lower edge."
         data = {
             f"accepted_{accepted.pk}": "4",
             f"rejected_{accepted.pk}": "0",
@@ -332,21 +333,22 @@ class ReceivingFlowTests(TestCase):
             f"accepted_{rejected.pk}": "4",
             f"rejected_{rejected.pk}": "1",
             f"reason_{rejected.pk}": "Damaged seal",
-            f"notes_{rejected.pk}": "Photo REF-123",
+            f"notes_{rejected.pk}": rejection_notes,
             "notes": "Overall inspection complete",
         }
         invalid = self.client.post(url, data)
         self.assertContains(invalid, "Accepted plus rejected exceeds the received quantity.")
         self.assertContains(invalid, f'id="rejection-{accepted.pk}" hidden')
         self.assertNotContains(invalid, f'id="rejection-{rejected.pk}" hidden')
-        self.assertContains(invalid, 'value="Photo REF-123"')
+        self.assertContains(invalid, f'name="notes_{rejected.pk}" rows="4"')
+        self.assertContains(invalid, f">{rejection_notes}</textarea>")
         self.assertNotContains(invalid, "Discard this note")
 
         data[f"accepted_{rejected.pk}"] = "3"
         self.assertRedirects(self.client.post(url, data), delivery.get_absolute_url())
         self.assertEqual(accepted.inspection.notes, "")
         self.assertFalse(accepted.non_conformances.exists())
-        self.assertEqual(rejected.inspection.notes, "Photo REF-123")
+        self.assertEqual(rejected.inspection.notes, rejection_notes)
         self.assertEqual(rejected.non_conformances.get().reason, "Damaged seal")
         detail = self.client.get(delivery.get_absolute_url())
         self.assertContains(detail, "Photo REF-123")
