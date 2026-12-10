@@ -6,3 +6,7 @@ db.sqlite3
 staticfiles/
 .vscode/
 .streamlit/secrets.toml
+.sai_layout_check.png
+.sai_pdf.py
+.sai_verify_demo.py
+SAI_Demonstration_Test_Data.pdf
