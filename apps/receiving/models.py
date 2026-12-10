@@ -8,6 +8,10 @@ from django.utils import timezone
 from common.models import BaseModel
 
 
+def uses_piece_counts(unit):
+    return unit.strip().casefold() in {"pc", "pcs", "piece", "pieces", "ea", "each"}
+
+
 class Delivery(BaseModel):
     class Status(models.TextChoices):
         PENDING_INSPECTION = "pending_inspection", "Pending inspection"
@@ -142,9 +146,8 @@ class DeliveryLine(models.Model):
 
     @property
     def whole_inspection_units(self):
-        unit = self.purchase_order_line.unit.strip().casefold()
         return (
-            unit in {"pc", "pcs", "piece", "pieces", "ea", "each"}
+            uses_piece_counts(self.purchase_order_line.unit)
             and self.quantity_received == self.quantity_received.to_integral_value()
         )
 

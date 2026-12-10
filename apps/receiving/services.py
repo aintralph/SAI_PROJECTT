@@ -10,17 +10,22 @@ from apps.audit.services import record_event
 from apps.integrations.supplier_demo import INVOICE_DRAFT, queue_supplier_demo
 from apps.inventory.models import StockMovement
 from apps.inventory.services import post_movement
+from apps.purchasing.models import PurchaseOrder
 from common.access import (
     can_acknowledge_delivery,
     can_inspect_delivery,
     can_record_delivery,
 )
+from common.templatetags.formatting import clean_number
 
-from .models import Delivery, DeliveryLine, Inspection, NonConformance
+from .models import Delivery, DeliveryLine, Inspection, NonConformance, uses_piece_counts
 
 # Retained for imports/tests; authorization itself lives in common.access.
 RECEIVING_ROLES = {"stockroom"}
 INSPECTION_ROLES = {"stockroom"}
+RECORDABLE_PO_STATUSES = (*PurchaseOrder.RECEIVING_STATUSES, PurchaseOrder.Status.APPROVED)
+QUANTITY_PRECISION = Decimal("0.0001")
+MAX_QUANTITY = Decimal("99999999999999.9999")
 
 
 def require_receiving(actor):
@@ -35,14 +40,27 @@ def require_inspection(actor):
 
 def _decimal(value, label):
     try:
-        number = Decimal(str(value or "0"))
+        number = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValidationError(f"Enter a valid quantity for {label}.") from exc
     if not number.is_finite():
         raise ValidationError(f"Enter a valid quantity for {label}.")
     if number < 0:
         raise ValidationError(f"{label} cannot be negative.")
+    if number > MAX_QUANTITY:
+        raise ValidationError(f"{label} exceeds the maximum supported quantity.")
+    if number != number.quantize(QUANTITY_PRECISION):
+        raise ValidationError(f"Use at most four decimal places for {label}.")
     return number
+
+
+def remaining_po_quantity(po_line):
+    return max(po_line.quantity - po_line.received_quantity, Decimal("0"))
+
+
+def _validate_receiving_warehouse(warehouse, po):
+    if warehouse.tenant_id != po.tenant_id or warehouse.site_id != po.site_id or not warehouse.is_active:
+        raise ValidationError("Choose an active warehouse at the purchase order site.")
 
 
 @transaction.atomic
@@ -50,18 +68,14 @@ def record_delivery(*, actor, purchase_order, warehouse, lines_data, notes="", e
     """SIC records the physical delivery. Stock is not available yet."""
 
     require_receiving(actor)
-    po = purchase_order.__class__.objects.select_for_update().get(
-        pk=purchase_order.pk
+    if purchase_order.tenant_id != actor.profile.tenant_id:
+        raise ValidationError("This purchase order is outside your workspace.")
+    po = PurchaseOrder.objects.select_for_update().get(
+        pk=purchase_order.pk, tenant_id=actor.profile.tenant_id
     )
-    if po.status not in {
-        po.Status.SENT,
-        po.Status.CONFIRMED,
-        po.Status.PARTIALLY_RECEIVED,
-        po.Status.APPROVED,
-    }:
+    if po.status not in RECORDABLE_PO_STATUSES:
         raise ValidationError("This purchase order is not ready for receiving.")
-    if warehouse.tenant_id != po.tenant_id:
-        raise ValidationError("The warehouse does not belong to this tenant.")
+    _validate_receiving_warehouse(warehouse, po)
 
     delivery = Delivery.objects.create(
         tenant=po.tenant,
@@ -79,15 +93,16 @@ def record_delivery(*, actor, purchase_order, warehouse, lines_data, notes="", e
     for po_line in po.lines.select_related("material").all():
         data = lines_data.get(po_line.id, {})
         received = _decimal(
-            data.get("received"), f"PO line {po_line.line_no} received"
+            data.get("received") or "0", f"PO line {po_line.line_no} received quantity"
         )
         if received == 0:
             continue
-        expected = max(po_line.quantity - po_line.received_quantity, Decimal("0"))
+        if uses_piece_counts(po_line.unit) and received != received.to_integral_value():
+            raise ValidationError(f"Use whole numbers for PO line {po_line.line_no} piece quantities.")
         DeliveryLine.objects.create(
             delivery=delivery,
             purchase_order_line=po_line,
-            quantity_expected=expected,
+            quantity_expected=remaining_po_quantity(po_line),
             quantity_received=received,
             quantity_accepted=0,
             quantity_rejected=0,
@@ -109,24 +124,18 @@ def record_delivery(*, actor, purchase_order, warehouse, lines_data, notes="", e
 
 
 def inspection_quantities(line, data):
-    accepted = _decimal(
-        data.get("accepted", line.quantity_received),
-        f"delivery line {line.id} accepted",
-    )
-    if accepted > line.quantity_received:
-        raise ValidationError("Accepted plus rejected exceeds the received quantity.")
-    rejected = _decimal(
-        data.get("rejected", line.quantity_received - accepted),
-        f"delivery line {line.id} rejected",
-    )
-    if rejected > line.quantity_received or accepted + rejected > line.quantity_received:
+    if not line.quantity_received.is_finite() or line.quantity_received <= 0:
+        raise ValidationError("This delivery line needs a positive received quantity before it can be inspected.")
+    if any(data.get(field) is None or not str(data[field]).strip() for field in ("accepted", "rejected")):
+        raise ValidationError("Enter both accepted and rejected quantities. Use 0 when none apply.")
+    accepted = _decimal(data["accepted"], "accepted quantity")
+    rejected = _decimal(data["rejected"], "rejected quantity")
+    if accepted + rejected > line.quantity_received:
         raise ValidationError("Accepted plus rejected exceeds the received quantity.")
     if line.whole_inspection_units and any(
         value != value.to_integral_value() for value in (accepted, rejected)
     ):
         raise ValidationError("Use whole numbers for accepted and rejected piece quantities.")
-    if any(value != value.quantize(Decimal("0.0001")) for value in (accepted, rejected)):
-        raise ValidationError("Use at most four decimal places for inspection quantities.")
     return accepted, rejected
 
 
@@ -135,20 +144,59 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
     """Stockroom accepts/rejects lines; accepted stock is posted here."""
 
     require_inspection(actor)
-    delivery = Delivery.objects.select_for_update().get(pk=delivery.pk)
+    if delivery.tenant_id != actor.profile.tenant_id:
+        raise ValidationError("This delivery is outside your workspace.")
+    # Receipts for the same PO must check and update the outstanding quantity in order.
+    po = PurchaseOrder.objects.select_for_update().get(
+        pk=delivery.purchase_order_id, tenant_id=delivery.tenant_id
+    )
+    delivery = Delivery.objects.select_for_update().get(
+        pk=delivery.pk, purchase_order=po, tenant_id=po.tenant_id
+    )
     if delivery.status != Delivery.Status.PENDING_INSPECTION:
         raise ValidationError("This delivery has already been inspected.")
-    po = delivery.purchase_order
+    if po.status not in (*RECORDABLE_PO_STATUSES, po.Status.RECEIVED):
+        raise ValidationError("This purchase order is not available for inspection.")
+    _validate_receiving_warehouse(delivery.warehouse, po)
+
+    po_lines = {
+        line.pk: line
+        for line in po.lines.select_for_update(of=("self",)).select_related("material")
+    }
+    inspections = []
+    errors = {}
+    for line in delivery.lines.all():
+        po_line = po_lines.get(line.purchase_order_line_id)
+        if po_line is None:
+            raise ValidationError("A delivery line does not belong to this purchase order.")
+        line.purchase_order_line = po_line
+        data = lines_data.get(line.id, {})
+        reason = str(data.get("reason") or "").strip()
+        try:
+            accepted, rejected = inspection_quantities(line, data)
+            if accepted + rejected != line.quantity_received:
+                raise ValidationError("Accepted plus rejected must equal the received quantity.")
+            remaining = remaining_po_quantity(po_line)
+            if accepted > remaining:
+                raise ValidationError(
+                    f"You can accept at most {clean_number(remaining)} {po_line.unit} remaining on the purchase order."
+                )
+            if accepted and (po_line.material_id is None or po_line.material.tenant_id != po.tenant_id):
+                raise ValidationError("This purchase order line needs a catalog material from this workspace before stock can be posted.")
+            if rejected and not reason:
+                raise ValidationError("Enter a rejection reason for the rejected quantity.")
+        except ValidationError as exc:
+            errors[str(line.pk)] = exc.messages
+        else:
+            inspections.append((line, accepted, rejected, reason, str(data.get("notes") or "").strip()))
+    if errors:
+        raise ValidationError(errors)
+    if not inspections:
+        raise ValidationError("There are no received lines to inspect.")
+
     any_accepted = False
     any_rejected = False
-    inspected = 0
-    for line in delivery.lines.select_related(
-        "purchase_order_line__material"
-    ).all():
-        data = lines_data.get(line.id, {})
-        accepted, rejected = inspection_quantities(line, data)
-        if accepted == 0 and rejected == 0:
-            continue
+    for line, accepted, rejected, reason, line_notes in inspections:
         line.quantity_accepted = accepted
         line.quantity_rejected = rejected
         line.save(
@@ -179,7 +227,7 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
             NonConformance.objects.create(
                 tenant=delivery.tenant,
                 delivery_line=line,
-                reason=str(data.get("reason") or "Rejected at inspection"),
+                reason=reason,
                 created_by=actor,
             )
         result = (
@@ -195,11 +243,8 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
             delivery_line=line,
             inspector=actor,
             result=result,
-            notes=str(data.get("notes") or "") if rejected > 0 else "",
+            notes=line_notes if rejected else "",
         )
-        inspected += 1
-    if inspected == 0:
-        raise ValidationError("Enter accepted or rejected quantities.")
     delivery.status = (
         Delivery.Status.PARTIALLY_ACCEPTED
         if any_accepted and any_rejected
@@ -217,12 +262,10 @@ def inspect_delivery(*, actor, delivery, lines_data, notes=""):
             delivery.tenant, INVOICE_DRAFT, delivery, aggregate="delivery",
             data={"order": po.reference, "receipt": delivery.reference},
         )
-    po.refresh_from_db()
-    remaining = any(
-        line.received_quantity < line.quantity for line in po.lines.all()
-    )
-    po.status = po.Status.PARTIALLY_RECEIVED if remaining else po.Status.RECEIVED
-    po.save(update_fields=["status", "updated_at"])
+    if any_accepted:
+        remaining = any(remaining_po_quantity(line) > 0 for line in po_lines.values())
+        po.status = po.Status.PARTIALLY_RECEIVED if remaining else po.Status.RECEIVED
+        po.save(update_fields=["status", "updated_at"])
     record_event(
         actor=actor,
         tenant=po.tenant,

@@ -14,7 +14,7 @@ from apps.identity.models import Site, Tenant
 from apps.inventory.models import StockBalance, StockMovement, Warehouse
 from apps.purchasing.models import PurchaseOrder, PurchaseOrderLine
 from apps.purchasing.services import approve_po, send_po
-from apps.receiving.models import Delivery, NonConformance
+from apps.receiving.models import Delivery, Inspection, NonConformance
 from apps.receiving.services import (
     inspect_delivery,
     receive_delivery,
@@ -211,7 +211,9 @@ class ReceivingFlowTests(TestCase):
         self.client.force_login(self.store)
         self.assertContains(self.client.get(url), 'step="1"', count=2)
         self.assertContains(self.client.get(url), 'max="4"', count=2)
-        quantities = {f"accepted_{line.pk}": "2.5", f"rejected_{line.pk}": "1.5"}
+        quantities = {
+            f"accepted_{line.pk}": "2.5", f"rejected_{line.pk}": "1.5", f"reason_{line.pk}": "Damaged packaging"
+        }
         response = self.client.post(url, quantities)
         self.assertContains(response, "Use whole numbers for accepted and rejected piece quantities.")
         self.assertEqual(StockBalance.objects.count(), 0)
@@ -222,6 +224,86 @@ class ReceivingFlowTests(TestCase):
         self.assertRedirects(self.client.post(url, quantities), delivery.get_absolute_url())
         line.refresh_from_db()
         self.assertEqual((line.quantity_accepted, line.quantity_rejected), (Decimal("2.5"), Decimal("1.5")))
+
+    def test_inspection_requires_explicit_balanced_quantities_and_rejection_reason(self):
+        delivery = self._record()
+        line = delivery.lines.get()
+        url = reverse("receiving:inspect", args=[delivery.public_id])
+        self.client.force_login(self.store)
+        accepted, rejected, reason = (f"{name}_{line.pk}" for name in ("accepted", "rejected", "reason"))
+        cases = [
+            ({}, "Enter both accepted and rejected quantities."),
+            ({accepted: "3", rejected: "0"}, "Accepted plus rejected must equal the received quantity."),
+            ({accepted: "2", rejected: "2", reason: "   "}, "Enter a rejection reason for the rejected quantity."),
+            ({accepted: "2.00001", rejected: "0"}, "Use at most four decimal places for accepted quantity."),
+            ({accepted: "-1", rejected: "4"}, "accepted quantity cannot be negative."),
+            ({accepted: "NaN", rejected: "0"}, "Enter a valid quantity for accepted quantity."),
+        ]
+        for data, message in cases:
+            with self.subTest(data=data):
+                response = self.client.post(url, data)
+                self.assertContains(response, message)
+                self.assertContains(response, f'id="inspection-server-error-{line.pk}"')
+                self.assertFalse(StockMovement.objects.exists())
+                self.assertFalse(NonConformance.objects.exists())
+                delivery.refresh_from_db()
+                self.assertEqual(delivery.status, Delivery.Status.PENDING_INSPECTION)
+
+    def test_inspection_rechecks_po_balance_before_posting_a_pending_delivery(self):
+        extra_delivery = self._record(received="5")
+        first_delivery = self._record(received="3")
+        self._inspect(first_delivery, accepted="3")
+        line = extra_delivery.lines.get()
+        url = reverse("receiving:inspect", args=[extra_delivery.public_id])
+        self.client.force_login(self.store)
+        page = self.client.get(url)
+        self.assertContains(page, "Up to 1 pc can be accepted against this PO.")
+        self.assertContains(page, 'max="1"')
+
+        with self.assertRaisesMessage(ValidationError, "You can accept at most 1 pc"):
+            self._inspect(extra_delivery, accepted="5")
+        self.po_line.refresh_from_db()
+        self.assertEqual(self.po_line.received_quantity, Decimal("3"))
+        self.assertEqual(StockMovement.objects.count(), 1)
+
+        extra_delivery = self._inspect(extra_delivery, accepted="1", rejected="4", reason="Received above PO quantity")
+        self.assertEqual(extra_delivery.status, Delivery.Status.PARTIALLY_ACCEPTED)
+        self.po_line.refresh_from_db()
+        self.po.refresh_from_db()
+        self.assertEqual(self.po_line.received_quantity, Decimal("4"))
+        self.assertEqual(self.po.status, PurchaseOrder.Status.RECEIVED)
+        self.assertEqual(StockBalance.objects.get().quantity_on_hand, Decimal("4"))
+
+    def test_rejected_receipt_does_not_advance_po_or_post_stock(self):
+        delivery = self._record()
+        delivery = self._inspect(delivery, accepted="0", rejected="4", reason="Damaged shipment")
+        self.assertEqual(delivery.status, Delivery.Status.REJECTED)
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.status, PurchaseOrder.Status.SENT)
+        self.assertFalse(StockMovement.objects.exists())
+        with self.assertRaisesMessage(ValidationError, "already been inspected"):
+            self._inspect(delivery, accepted="0", rejected="4", reason="Damaged shipment")
+        self.assertEqual(NonConformance.objects.count(), 1)
+
+    def test_delivery_entry_rejects_invalid_quantities_and_warehouses(self):
+        for quantity, message in (
+            ("1.5", "Use whole numbers"),
+            ("1.00001", "Use at most four decimal places"),
+            ("100000000000000", "exceeds the maximum supported quantity"),
+        ):
+            with self.subTest(quantity=quantity), self.assertRaisesMessage(ValidationError, message):
+                self._record(received=quantity)
+
+        other_site = Site.objects.create(tenant=self.tenant, code="other", name="Other Site")
+        other_warehouse = Warehouse.objects.create(
+            tenant=self.tenant, site=other_site, code="other", name="Other Warehouse"
+        )
+        url = reverse("receiving:create", args=[self.po.public_id])
+        self.client.force_login(self.store)
+        self.assertNotContains(self.client.get(url), "Other Warehouse")
+        for warehouse in (str(other_warehouse.pk), "invalid"):
+            self.assertRedirects(self.client.post(url, {"warehouse": warehouse}), url)
+        self.assertFalse(Delivery.objects.exists())
 
     @patch("common.writing_ai.complete_json")
     def test_ai_inspection_notes_use_saved_receipt_and_live_quantities(self, complete):
@@ -343,6 +425,8 @@ class ReceivingFlowTests(TestCase):
         self.assertContains(invalid, f'name="notes_{rejected.pk}" rows="4"')
         self.assertContains(invalid, f">{rejection_notes}</textarea>")
         self.assertNotContains(invalid, "Discard this note")
+        self.assertFalse(StockMovement.objects.exists())
+        self.assertFalse(Inspection.objects.filter(delivery_line=accepted).exists())
 
         data[f"accepted_{rejected.pk}"] = "3"
         self.assertRedirects(self.client.post(url, data), delivery.get_absolute_url())

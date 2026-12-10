@@ -1,6 +1,7 @@
 import json
 from decimal import Decimal, InvalidOperation
 
+from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -23,11 +24,13 @@ from common.access import (
 from common.writing_ai import writing_suggestion
 
 from .inspection_ai import INSPECTION_GUIDANCE, inspection_writing_context
-from .models import Delivery
+from .models import Delivery, uses_piece_counts
 from .services import (
+    RECORDABLE_PO_STATUSES,
     acknowledge_delivery_end_user,
     inspect_delivery,
     record_delivery,
+    remaining_po_quantity,
 )
 
 
@@ -136,12 +139,7 @@ def delivery_create(request, public_id):
         public_id=public_id,
         tenant=tenant,
     )
-    if po.status not in {
-        PurchaseOrder.Status.SENT,
-        PurchaseOrder.Status.CONFIRMED,
-        PurchaseOrder.Status.PARTIALLY_RECEIVED,
-        PurchaseOrder.Status.APPROVED,
-    }:
+    if po.status not in RECORDABLE_PO_STATUSES:
         messages.error(request, "This purchase order is not ready for receiving.")
         return redirect(po)
     warehouses = Warehouse.objects.filter(
@@ -151,20 +149,15 @@ def delivery_create(request, public_id):
         messages.error(request, "No active warehouse is configured for this site.")
         return redirect(po)
     if request.method == "POST":
-        warehouse = get_object_or_404(
-            Warehouse, pk=request.POST.get("warehouse"), tenant=tenant
-        )
+        try:
+            warehouse = forms.ModelChoiceField(queryset=warehouses).clean(request.POST.get("warehouse"))
+        except ValidationError:
+            messages.error(request, "Choose an active warehouse at the purchase order site.")
+            return redirect(request.path)
         lines_data = {}
         for line in po.lines.all():
-            try:
-                received = Decimal(
-                    request.POST.get(f"received_{line.id}", "0") or "0"
-                )
-            except InvalidOperation:
-                messages.error(request, "Enter valid quantities.")
-                return redirect(request.path)
             lines_data[line.id] = {
-                "received": received,
+                "received": request.POST.get(f"received_{line.id}", ""),
                 "notes": request.POST.get(f"notes_{line.id}", ""),
             }
         try:
@@ -193,9 +186,8 @@ def delivery_create(request, public_id):
             "lines": [
                 {
                     "line": line,
-                    "remaining": max(
-                        line.quantity - line.received_quantity, Decimal("0")
-                    ),
+                    "remaining": remaining_po_quantity(line),
+                    "whole_units": uses_piece_counts(line.unit),
                 }
                 for line in po.lines.all()
             ],
@@ -241,12 +233,13 @@ def delivery_inspect(request, public_id):
         return redirect(delivery)
     lines = list(delivery.lines.all())
     lines_data = {}
+    line_errors = {}
     notes = ""
     if request.method == "POST":
         notes = request.POST.get("notes", "").strip()
         for line in lines:
-            accepted_input = request.POST.get(f"accepted_{line.id}", "0") or "0"
-            rejected_input = request.POST.get(f"rejected_{line.id}", "0") or "0"
+            accepted_input = request.POST.get(f"accepted_{line.id}", "")
+            rejected_input = request.POST.get(f"rejected_{line.id}", "")
             try:
                 rejected = Decimal(rejected_input)
             except InvalidOperation:
@@ -268,7 +261,11 @@ def delivery_inspect(request, public_id):
                 notes=notes,
             )
         except ValidationError as exc:
-            messages.error(request, "; ".join(exc.messages))
+            if hasattr(exc, "error_dict"):
+                line_errors = exc.message_dict
+                messages.error(request, "Review the highlighted inspection lines.")
+            else:
+                messages.error(request, "; ".join(exc.messages))
         else:
             messages.success(request, f"{delivery.reference} inspected.")
             return redirect(delivery)
@@ -277,7 +274,15 @@ def delivery_inspect(request, public_id):
         "receiving/inspect.html",
         {
             "delivery": delivery,
-            "rows": [{"line": line, "entry": lines_data.get(line.id)} for line in lines],
+            "rows": [
+                {
+                    "line": line,
+                    "entry": lines_data.get(line.id),
+                    "max_accepted": min(line.quantity_received, remaining_po_quantity(line.purchase_order_line)),
+                    "errors": line_errors.get(str(line.pk), ()),
+                }
+                for line in lines
+            ],
             "notes": notes,
         },
     )

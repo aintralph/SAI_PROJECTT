@@ -112,6 +112,26 @@ class InventoryFlowTests(TestCase):
         )
         self.assertEqual(issue.status, IssueRequest.Status.ACKNOWLEDGED)
 
+    def test_stock_issue_can_only_use_unreserved_quantity(self):
+        self._stock("105")
+        balance = StockBalance.objects.get(warehouse=self.warehouse, material=self.material)
+        balance.quantity_reserved = Decimal("100")
+        balance.save(update_fields=["quantity_reserved"])
+
+        issue = create_issue_request(actor=self.requestor, material=self.material, quantity=Decimal("6"))
+        with self.assertRaisesMessage(ValidationError, "Insufficient available stock"):
+            issue_requested_stock(actor=self.store, issue_request=issue, warehouse=self.warehouse)
+        issue.refresh_from_db()
+        self.assertEqual(issue.status, IssueRequest.Status.PENDING)
+        self.assertEqual(StockMovement.objects.count(), 1)
+
+        issue = create_issue_request(actor=self.requestor, material=self.material, quantity=Decimal("5"))
+        issue_requested_stock(actor=self.store, issue_request=issue, warehouse=self.warehouse)
+        balance.refresh_from_db()
+        self.assertEqual(balance.quantity_on_hand, Decimal("100"))
+        self.assertEqual(balance.quantity_reserved, Decimal("100"))
+        self.assertEqual(balance.available, 0)
+
     def test_issue_dispute_and_lead_resolution(self):
         self._stock("5")
         issue = create_issue_request(

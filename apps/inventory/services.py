@@ -69,6 +69,11 @@ def post_movement(
         raise ValidationError(
             f"Insufficient stock for {material}. On hand: {balance.quantity_on_hand}."
         )
+    if quantity < 0 and new_quantity < balance.quantity_reserved:
+        raise ValidationError(
+            f"Insufficient available stock for {material}. "
+            f"Available: {balance.available}. Reserved: {balance.quantity_reserved}."
+        )
     balance.quantity_on_hand = new_quantity
     balance.last_movement_at = timezone.now()
     balance.save(

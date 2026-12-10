@@ -9,7 +9,8 @@
       data-ai-writing-url="{% url 'receiving:inspection_notes_draft' delivery.public_id %}">
   {% csrf_token %}
   <section class="panel">
-    <div class="panel-head"><h2>Inspection</h2><span class="count">Accepted stock will be posted after this step</span></div>
+    <div class="panel-head"><h2>Inspection</h2></div>
+    <div class="panel-body" id="inspection-quantity-help">Confirm every received quantity as accepted or rejected. Use 0 where needed. Posting adds the accepted quantities to stock.</div>
     <div class="table-scroll">
       <table>
         <thead><tr><th scope="col">Item</th><th scope="col">Received</th><th scope="col">Accepted</th><th scope="col">Rejected</th></tr></thead>
@@ -18,25 +19,33 @@
             {% with line=row.line entry=row.entry %}
             {% with received=line.quantity_received|clean_number %}
             <tr data-inspection-line="{{ line.id }}">
-              <td>{{ line.purchase_order_line.description }}<br><span class="muted">{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }} received</span></td>
+              <td>
+                {{ line.purchase_order_line.description }}
+                {% if row.max_accepted < line.quantity_received %}
+                  <br><span class="muted">Up to {{ row.max_accepted|clean_number }} {{ line.purchase_order_line.unit }} can be accepted against this PO.</span>
+                {% endif %}
+              </td>
               <td>{{ line.quantity_received|clean_number }} {{ line.purchase_order_line.unit }}</td>
               <td>
                 <input class="input" type="number" step="{% if line.whole_inspection_units %}1{% else %}0.0001{% endif %}"
-                       min="0" max="{{ received }}" name="accepted_{{ line.id }}" data-accepted-quantity
-                       value="{% if entry %}{{ entry.accepted }}{% else %}{{ received }}{% endif %}"
+                       min="0" max="{{ row.max_accepted|clean_number }}" name="accepted_{{ line.id }}" data-accepted-quantity required
+                       value="{% if entry %}{{ entry.accepted }}{% else %}{{ row.max_accepted|clean_number }}{% endif %}"
                        aria-label="Accepted quantity for {{ line.purchase_order_line.description }}"
-                       aria-describedby="inspection-quantity-error-{{ line.id }}">
+                       aria-describedby="inspection-quantity-help inspection-quantity-error-{{ line.id }}{% if row.errors %} inspection-server-error-{{ line.id }}{% endif %}">
               </td>
               <td>
                 <input class="input" type="number" step="{% if line.whole_inspection_units %}1{% else %}0.0001{% endif %}"
-                       min="0" max="{{ received }}" name="rejected_{{ line.id }}"
-                       value="{{ entry.rejected|default:'0' }}" aria-controls="rejection-{{ line.id }}"
+                       min="0" max="{{ received }}" name="rejected_{{ line.id }}" required
+                       value="{% if entry %}{{ entry.rejected }}{% else %}0{% endif %}" aria-controls="rejection-{{ line.id }}"
                        aria-label="Rejected quantity for {{ line.purchase_order_line.description }}"
-                       aria-describedby="inspection-quantity-error-{{ line.id }}"
+                       aria-describedby="inspection-quantity-help inspection-quantity-error-{{ line.id }}{% if row.errors %} inspection-server-error-{{ line.id }}{% endif %}"
                        data-rejected-quantity>
-                <p class="err" id="inspection-quantity-error-{{ line.id }}" role="status" data-inspection-quantity-error hidden>
-                  Accepted plus rejected cannot exceed {{ received }} {{ line.purchase_order_line.unit }} received.
-                </p>
+                <p class="err" id="inspection-quantity-error-{{ line.id }}" role="status" data-inspection-quantity-error hidden></p>
+                {% if row.errors %}
+                  <ul class="errorlist" id="inspection-server-error-{{ line.id }}">
+                    {% for error in row.errors %}<li>{{ error }}</li>{% endfor %}
+                  </ul>
+                {% endif %}
               </td>
             </tr>
             <tr id="rejection-{{ line.id }}"{% if not entry.show_rejection %} hidden{% endif %}
@@ -47,7 +56,7 @@
                   <div class="stack">
                     <div class="field">
                       <label for="reason-{{ line.id }}">Rejection reason</label>
-                      <textarea class="input" id="reason-{{ line.id }}" name="reason_{{ line.id }}" rows="4"
+                      <textarea class="input" id="reason-{{ line.id }}" name="reason_{{ line.id }}" rows="4" required
                                 data-ai-writing="Inspection rejection reason">{{ entry.reason|default:'' }}</textarea>
                     </div>
                     <div class="field">
@@ -82,27 +91,37 @@
 {% block page_js %}
 <script>
   (() => {
+    const quantityUnits = (value) => {
+      const [whole, fraction = ""] = value.split(".");
+      if (!value || !/^\d*$/.test(whole) || !/^\d{0,4}0*$/.test(fraction)) return null;
+      return BigInt(whole || "0") * 10000n + BigInt(fraction.slice(0, 4).padEnd(4, "0"));
+    };
     for (const row of document.querySelectorAll("[data-inspection-line]")) {
       const accepted = row.querySelector("[data-accepted-quantity]");
       const rejected = row.querySelector("[data-rejected-quantity]");
       const error = row.querySelector("[data-inspection-quantity-error]");
       const details = document.getElementById(rejected.getAttribute("aria-controls"));
       const fields = details.querySelector("fieldset");
+      const reason = fields.querySelector('[name^="reason_"]');
       const update = () => {
-        const acceptedValue = accepted.valueAsNumber || 0;
-        const rejectedValue = rejected.valueAsNumber || 0;
-        const received = Number(accepted.max);
-        const total = Math.round(acceptedValue * 10000) + Math.round(rejectedValue * 10000);
-        const exceedsReceived = total > Math.round(received * 10000);
-        const showDetails = rejectedValue > 0;
+        const acceptedValue = quantityUnits(accepted.value);
+        const rejectedValue = quantityUnits(rejected.value);
+        const received = quantityUnits(rejected.max);
+        const showDetails = rejected.valueAsNumber > 0;
+        const hasSplit = acceptedValue !== null && rejectedValue !== null;
+        const message = hasSplit && acceptedValue + rejectedValue !== received
+          ? `Accepted plus rejected must equal ${rejected.max} received.` : "";
 
-        error.hidden = !exceedsReceived;
-        rejected.setCustomValidity(exceedsReceived ? error.textContent.trim() : "");
+        error.textContent = message;
+        error.hidden = !message;
+        rejected.setCustomValidity(message);
         details.hidden = !showDetails;
         fields.disabled = !showDetails;
+        reason.setCustomValidity(showDetails && !reason.value.trim() ? "Enter a rejection reason." : "");
       };
       accepted.addEventListener("input", update);
       rejected.addEventListener("input", update);
+      reason.addEventListener("input", update);
       window.addEventListener("pageshow", update);
       update();
     }
