@@ -41,7 +41,7 @@
           </div>
           {% if form.urgency.help_text %}<p class="hint" data-urgency-help{% if form.urgency.value == "yes" %} hidden{% endif %}>{{ form.urgency.help_text }}</p>{% endif %}
           <div class="alert alert-warning" data-urgency-warning{% if form.urgency.value != "yes" %} hidden{% endif %}>
-            Urgent requests bypass approvals and go directly to Purchasing. Save &amp; submit will route this request immediately.
+            Urgency changes priority only. Select Save &amp; submit to send this requisition to ODM. ODM approval is required before sourcing.
           </div>
         </div>
       </section>
@@ -81,7 +81,7 @@
           <li data-check="lines">At least one line</li>
           <li data-check="valid">Every line has a quantity and item</li>
         </ul>
-        <p class="hint" data-urgency-summary>{% if form.urgency.value == "yes" %}Urgent — routed directly to Purchasing{% else %}Normal request{% endif %}</p>
+        <p class="hint" data-urgency-summary>{% if form.urgency.value == "yes" %}Urgent priority · ODM approval required{% else %}Normal request{% endif %}</p>
       </div>
     </aside>
   </div>
@@ -98,5 +98,5 @@
 {% endblock %}
 {% block page_js %}
   {% load static %}
-  <script defer src="{% static 'js/requisition-lines.js' %}?v=13"></script>
+  <script defer src="{% static 'js/requisition-lines.js' %}?v=14"></script>
 {% endblock %}

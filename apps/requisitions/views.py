@@ -14,6 +14,7 @@ from django.views.decorators.http import require_POST
 
 from apps.audit.services import record_event
 from apps.catalog.models import Material
+from apps.sourcing.forms import eligible_rfq_requisitions
 from common.access import (
     CAP_MANAGE_SOURCING,
     CAP_VIEW_ALL_REQUISITIONS,
@@ -108,13 +109,13 @@ def requisition_list(request):
         ).distinct()
     items = list(queryset[:200])
     if not is_odm:
-        can_source = CAP_MANAGE_SOURCING in capabilities
+        sourceable_ids = set()
+        if CAP_MANAGE_SOURCING in capabilities:
+            sourceable_ids = set(eligible_rfq_requisitions(tenant).filter(
+                pk__in=[req.pk for req in items],
+            ).values_list("pk", flat=True))
         for req in items:
-            can_source_request = can_source and req.status in {
-                Requisition.Status.APPROVED,
-                Requisition.Status.URGENT,
-            }
-            if can_source_request:
+            if req.pk in sourceable_ids:
                 req.action_label = "Source"
             elif can_manage_requisition(request.user, req):
                 req.action_label = "Revise" if req.status == Requisition.Status.RETURNED else "Open draft"
@@ -131,6 +132,15 @@ def requisition_list(request):
             "is_odm": is_odm,
         },
     )
+
+
+def _submission_message(requisition):
+    if requisition.is_urgent:
+        return (
+            f"{requisition.reference} submitted to ODM for urgent review. "
+            "ODM approval is required before sourcing."
+        )
+    return f"{requisition.reference} submitted for review."
 
 
 @login_required
@@ -211,14 +221,7 @@ def requisition_create(request):
                         f"{requisition.reference} saved as a draft.",
                     )
                 else:
-                    messages.success(
-                        request,
-                        (
-                            f"{requisition.reference} submitted directly to Purchasing."
-                            if requisition.is_urgent
-                            else f"{requisition.reference} submitted for review."
-                        ),
-                    )
+                    messages.success(request, _submission_message(requisition))
             else:
                 messages.success(
                     request, f"{requisition.reference} saved as a draft."
@@ -261,6 +264,10 @@ def requisition_detail(request, public_id):
         {
             "requisition": requisition,
             "can_approve": can_approve,
+            "can_create_rfq": (
+                CAP_MANAGE_SOURCING in user_capabilities(request.user)
+                and eligible_rfq_requisitions(tenant).filter(pk=requisition.pk).exists()
+            ),
             "can_edit": can_edit,
             "can_submit": can_edit,
             "can_cancel": can_cancel_requisition(request.user, requisition),
@@ -297,7 +304,10 @@ def requisition_action(request, public_id):
     except (ValidationError, PermissionDenied) as exc:
         messages.error(request, "; ".join(getattr(exc, "messages", [str(exc)])))
     else:
-        messages.success(request, f"{requisition.reference}: {action} completed.")
+        if action == "submit":
+            messages.success(request, _submission_message(requisition))
+        else:
+            messages.success(request, f"{requisition.reference}: {action} completed.")
     return redirect(requisition)
 
 

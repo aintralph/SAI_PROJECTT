@@ -8,10 +8,8 @@
     <p>Requested by {{ requisition.requester.get_full_name|default:requisition.requester.get_username }} · {{ requisition.created_at|date:"Y-m-d H:i" }}</p>
   </div>
   <div class="actions">
-    {% if can_manage_sourcing %}
-      {% if requisition.status == "approved" or requisition.status == "urgent" %}
-        <a class="btn" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
-      {% endif %}
+    {% if can_create_rfq %}
+      <a class="btn" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
     {% endif %}
     {% if requisition.is_urgent %}
       <span class="badge badge-neutral">Urgent · {{ requisition.get_urgency_source_display }}</span>
@@ -20,7 +18,7 @@
   </div>
 </div>
 {% if requisition.is_urgent %}
-  <div class="alert alert-warning">This is an urgent request. Approvals were bypassed and it was routed directly to the Purchasing queue.</div>
+  <div class="alert alert-warning">Urgency changes priority only. ODM approval is required before sourcing.</div>
 {% endif %}
 
 <div class="cols" data-ai-context-requisition="{{ requisition.reference }}"

@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.audit.services import record_event
 from apps.integrations.supplier_demo import EXPECTED_DELIVERY, REVISED_QUOTE, queue_supplier_demo
+from apps.requisitions.services import lock_requisition_for_sourcing
 from apps.workflow.services import complete_entity_tasks, create_task
 from common.access import (
     can_approve_po as access_can_approve_po,
@@ -37,7 +38,10 @@ def create_po_from_award(*, actor, award):
         raise ValidationError("Procurement Specialist sourcing access is required.")
     if award.status != award.Status.AWARDED:
         raise ValidationError("Only an awarded RFQ can create a purchase order.")
-    requisition = award.rfq.requisition
+    tenant_id = actor.profile.tenant_id
+    if award.tenant_id != tenant_id or award.rfq.tenant_id != tenant_id:
+        raise ValidationError("This award is outside your workspace.")
+    requisition = lock_requisition_for_sourcing(award.rfq.requisition_id, tenant_id)
     if PurchaseOrder.objects.filter(
         requisition=requisition,
         status__in=[
