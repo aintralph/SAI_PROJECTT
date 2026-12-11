@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Replenishment proposal | Inventory{% endblock %}
+{% block crumb %}Inventory / Replenishment proposals{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Replenishment candidates</h1>
+  <a class="btn btn-ghost" href="{% url 'inventory:proposal_list' %}">Proposal history</a>
+</div>
+{% if form.selected_balance %}
+<section class="panel">
+  <div class="panel-head"><h2>{{ form.selected_balance.material.name }} · {{ form.selected_balance.warehouse.name }}</h2></div>
+  <div class="panel-body">
+    <p>{{ form.selected_balance.warehouse.site.name }} · Available {{ form.selected_balance.available|clean_number }} · Recorded on hand {{ form.selected_balance.quantity_on_hand|clean_number }} · Configured minimum {% if form.selected_balance.minimum_stock != None %}{{ form.selected_balance.minimum_stock|clean_number }}{% else %}not set{% endif %}</p>
+    {% if not form.fields.requestor.queryset.exists %}<p class="alert alert-warning">No active Requestor at this warehouse site can receive the proposal.</p>{% endif %}
+    {% if preview_error %}<p class="alert alert-error" role="alert">{{ preview_error }}</p>{% endif %}
+    {% include "inventory/partials/quantity_estimate.html" %}
+    <form method="post" action="{% url 'inventory:proposal_create' %}" class="stack">
+      {% csrf_token %}
+      {{ form.balance }}{{ form.balance.errors }}{{ form.non_field_errors }}
+      {% for field in form.visible_fields %}
+        <div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+      {% endfor %}
+      <p>Enter a manual quantity or use the count to estimate a starting quantity. The final quantity can be edited before saving.</p>
+      <div class="form-actions">
+        <button type="submit" name="intent" value="estimate" formnovalidate class="btn">Estimate quantity</button>
+        <button type="submit" class="btn btn-primary">Save and assign proposal</button>
+      </div>
+    </form>
+  </div>
+</section>
+{% elif form.is_bound or preview_error %}
+<div class="alert alert-error" role="alert">{{ preview_error }}{{ form.errors }}</div>
+{% endif %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Material and warehouse</h2></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Material</th><th>Warehouse</th><th>Available</th><th>Configured minimum</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for balance in candidates %}
+        <tr>
+          <td>{{ balance.material.code }} · {{ balance.material.name }}</td>
+          <td>{{ balance.warehouse.name }}</td>
+          <td>{{ balance.available|clean_number }}</td>
+          <td>{{ balance.minimum_stock|clean_number }}</td>
+          <td><a href="?balance={{ balance.public_id }}">Propose replenishment</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5">No active material locations are available.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

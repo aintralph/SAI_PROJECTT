@@ -3,7 +3,7 @@
 {% block crumb %}Inventory / Replenishments{% endblock %}
 {% block topbar_actions %}
   {% if can_request_replenishment or is_lead %}
-    <a class="btn" href="{% url 'inventory:stock_request' %}">{% if is_lead %}New replenishment proposal{% else %}New replenishment request{% endif %}</a>
+    <a class="btn" href="{% if is_lead %}{% url 'inventory:proposal_create' %}{% else %}{% url 'inventory:stock_request' %}{% endif %}">{% if is_lead %}New replenishment proposal{% else %}New replenishment request{% endif %}</a>
   {% endif %}
 {% endblock %}
 {% block content %}

@@ -165,6 +165,40 @@ class WorkspaceLoginTests(TestCase):
         self.assertContains(history, "ODM action")
         self.assertNotContains(history, "Outside workspace")
 
+    def test_history_pager_returns_only_the_requested_page_fragment(self):
+        requestor = self.users["requestor"]
+        AuditEvent.objects.bulk_create([
+            AuditEvent(tenant=self.tenant, actor=requestor, action="test", summary=f"Paged event {index:02d}")
+            for index in range(31)
+        ])
+        AuditEvent.objects.create(
+            tenant=self.tenant, actor=self.users["finance"], action="test", summary="Another user's event",
+        )
+        self.login("requestor")
+        url = reverse("audit:history")
+        headers = {"X-Requested-With": "XMLHttpRequest"}
+
+        full_page = self.client.get(url, {"page": 2})
+        self.assertContains(full_page, "My history")
+        self.assertContains(full_page, "Page 2 of 2")
+        self.assertIn("X-Requested-With", full_page.headers["Vary"])
+
+        next_page = self.client.get(url, {"page": 2}, headers=headers)
+        self.assertTemplateUsed(next_page, "audit/history_results.html")
+        self.assertNotContains(next_page, "My history")
+        self.assertNotContains(next_page, "Primary navigation")
+        self.assertContains(next_page, "Page 2 of 2")
+        self.assertContains(next_page, 'href="?page=1"')
+        self.assertContains(next_page, "Paged event 00")
+        self.assertNotContains(next_page, "Paged event 01")
+
+        previous_page = self.client.get(url, {"page": 1}, headers=headers)
+        self.assertContains(previous_page, "Page 1 of 2")
+        self.assertContains(previous_page, 'href="?page=2"')
+        self.assertContains(previous_page, "Paged event 01")
+        self.assertNotContains(previous_page, "Paged event 00")
+        self.assertNotContains(previous_page, "Another user's event")
+
     def test_admin_scope_and_misassigned_tasks(self):
         other = Tenant.objects.create(code="other", name="Other Workspace")
         other_user = get_user_model().objects.create_user("other-operator")

@@ -123,6 +123,7 @@ def inventory_home(request):
             "movements": movements,
             "query": query,
             "can_request_stock": can_request_replenishment(request.user),
+            "can_propose": has_role(request.user, ROLE_STOCKROOM_LEAD),
             "can_request_issue": can_request_issue(request.user),
             "can_record_issue": can_record_issue(request.user),
             "can_request_adjustment": can_request_adjustment(request.user),

@@ -1,0 +1,10 @@
+<div id="history-results" tabindex="-1">
+  {% include "audit/activity_table.html" with events=page.object_list show_actor=show_actor only %}
+  {% if page.has_other_pages %}
+    <nav class="panel-body workspace-links" aria-label="History pages">
+      {% if page.has_previous %}<a class="btn btn-ghost" href="?page={{ page.previous_page_number }}" data-history-page="previous">Previous</a>{% endif %}
+      <span tabindex="-1" data-history-page-number>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}<a class="btn btn-ghost" href="?page={{ page.next_page_number }}" data-history-page="next">Next</a>{% endif %}
+    </nav>
+  {% endif %}
+</div>

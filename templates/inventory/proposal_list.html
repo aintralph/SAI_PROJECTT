@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Replenishment proposals | Inventory{% endblock %}
+{% block crumb %}Inventory / Replenishment proposals{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Replenishment proposals</h1>
+  {% if can_propose %}<a class="btn" href="{% url 'inventory:proposal_create' %}">View candidates</a>{% endif %}
+</div>
+<section class="panel">
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Proposal</th><th>Material</th><th>Warehouse</th><th>Requestor</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for proposal in proposals %}
+        <tr>
+          <td><a href="{{ proposal.get_absolute_url }}">{{ proposal.reference }}</a></td>
+          <td>{{ proposal.stock_balance.material.name }}</td>
+          <td>{{ proposal.stock_balance.warehouse.name }}</td>
+          <td>{{ proposal.assigned_requestor.get_username }}</td>
+          <td>{% if proposal.needs_verification %}Count verification required{% elif proposal.requisition_id %}{{ proposal.requisition.get_status_display }}{% else %}Assigned for PR drafting{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5">No replenishment proposals in this queue.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

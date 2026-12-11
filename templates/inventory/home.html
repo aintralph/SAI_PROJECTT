@@ -4,6 +4,8 @@
 {% block topbar_actions %}
   {% if can_request_issue %}
     <a class="btn" href="{% url 'inventory:issue_create' %}">Request stock issue</a>
+  {% elif can_propose %}
+    <a class="btn" href="{% url 'inventory:proposal_create' %}">Create replenishment proposal</a>
   {% elif can_request_stock %}
     <a class="btn" href="{% url 'inventory:stock_request' %}">Stock request</a>
   {% endif %}

@@ -13,6 +13,7 @@ from .models import WorkflowTask
 
 PERSONAL_TASK_ROLES = {
     "requisition_correction": ROLE_REQUESTOR,
+    "replenishment_pr_draft": ROLE_REQUESTOR,
     "issue_acknowledgement": ROLE_REQUESTOR,
     "invoice_correction": ROLE_INVOICE_INTAKE,
     "replenishment_correction": ROLE_STOCKROOM,
