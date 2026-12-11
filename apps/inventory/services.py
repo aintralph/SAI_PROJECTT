@@ -26,6 +26,7 @@ from .models import (
     StockAdjustment,
     StockBalance,
     StockMovement,
+    Warehouse,
 )
 
 
@@ -169,6 +170,10 @@ def issue_requested_stock(*, actor, issue_request, warehouse):
         raise ValidationError("This issue request is no longer pending.")
     if warehouse.tenant_id != issue.tenant_id or actor.profile.tenant_id != issue.tenant_id:
         raise ValidationError("The warehouse or issue is outside your workspace.")
+    if not Warehouse.objects.select_for_update(no_key=True).filter(
+        pk=warehouse.pk, tenant_id=issue.tenant_id, is_active=True,
+    ).exists():
+        raise ValidationError("Choose an active warehouse to issue stock.")
     if issue.requisition and issue.requisition.status not in {
         issue.requisition.Status.APPROVED, issue.requisition.Status.SOURCING,
         issue.requisition.Status.CONVERTED,

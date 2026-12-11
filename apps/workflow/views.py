@@ -3,7 +3,7 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import render
 from django.urls import reverse
 
-from apps.inventory.models import IssueRequest
+from apps.inventory.models import IssueRequest, ReplenishmentRequest
 from apps.invoicing.models import Invoice
 from apps.purchasing.models import PurchaseOrder
 from apps.receiving.models import Delivery
@@ -17,6 +17,7 @@ from .visibility import visible_tasks
 
 _ENTITY_FALLBACK_URLS = {
     "requisition": ("requisitions:detail", "requisitions:list", Requisition),
+    "replenishment_proposal": ("inventory:proposal_detail", "inventory:proposal_list", ReplenishmentRequest),
     "rfq": ("sourcing:rfq_detail", "sourcing:home", RFQ),
     "purchase_order": ("purchasing:detail", "purchasing:list", PurchaseOrder),
     "delivery": ("receiving:detail", "receiving:home", Delivery),
@@ -70,6 +71,7 @@ TASK_HEADINGS = {
 
 TASK_ACTIONS = {
     "requisition_review": "Review requisition",
+    "replenishment_pr_draft": "View replenishment proposal",
     "requisition_correction": "Revise requisition",
     "urgent_requisition": "Review urgent request",
     "collect_quotations": "Open RFQ",

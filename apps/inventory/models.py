@@ -227,13 +227,14 @@ class IssueRequest(BaseModel):
 
 
 class ReplenishmentRequest(BaseModel):
-    """Stockroom replenishment request awaiting Stockroom Lead approval."""
+    """A legacy Stockroom request or a proposal assigned by a Stockroom Lead."""
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending Stockroom Lead"
         APPROVED = "approved", "Approved"
         HELD = "held", "Held"
         REJECTED = "rejected", "Rejected"
+        DRAFT_READY = "draft_ready", "Awaiting Requestor verification"
         CONVERTED = "converted", "Converted to requisition"
 
     tenant = models.ForeignKey(
@@ -276,12 +277,61 @@ class ReplenishmentRequest(BaseModel):
         blank=True,
         related_name="replenishment_requests",
     )
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="replenishments_assigned",
+    )
+    assigned_requestor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assigned_replenishments",
+    )
+    is_urgent = models.BooleanField(default=False)
+    needed_by = models.DateField(null=True, blank=True)
+    stock_balance = models.ForeignKey(
+        StockBalance,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="replenishment_requests",
+    )
+    stock_snapshot = models.JSONField(default=dict, blank=True)
+    assignment_context = models.JSONField(default=dict, blank=True)
+    site_verification = models.JSONField(default=dict, blank=True)
+    is_lead_proposal = models.BooleanField(default=False)
 
     class Meta(BaseModel.Meta):
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["tenant", "status", "created_at"]),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["stock_balance"],
+                condition=models.Q(status__in=["pending", "approved", "held", "draft_ready"]),
+                name="unique_open_replenishment_balance",
+            ),
+            models.UniqueConstraint(
+                fields=["requisition"],
+                condition=models.Q(requisition__isnull=False, stock_balance__isnull=False),
+                name="unique_replenishment_pr_handoff",
+            ),
+        ]
+
+    @property
+    def needs_verification(self):
+        return self.site_verification.get("required", False)
+
+    def get_absolute_url(self):
+        if self.is_lead_proposal:
+            return reverse("inventory:proposal_detail", args=[self.public_id])
+        return reverse("inventory:replenishment_list")
 
     def __str__(self):
         return self.reference or f"Replenishment {self.pk}"

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ proposal.reference }} | Inventory{% endblock %}
+{% block crumb %}Inventory / Replenishment proposals{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ proposal.reference }}</h1><p>{% if proposal.needs_verification %}Count verification required{% elif proposal.requisition_id %}{{ proposal.requisition.get_status_display }}{% else %}Assigned for PR drafting{% endif %}</p></div>
+  <a class="btn btn-ghost" href="{% url 'inventory:proposal_list' %}">Replenishment proposals</a>
+</div>
+<section class="panel">
+  <div class="panel-head"><h2>{{ proposal.stock_balance.material.name }} · {{ proposal.stock_balance.warehouse.name }}</h2></div>
+  <div class="panel-body stack">
+    <dl>
+      <dt>Site</dt><dd>{{ proposal.stock_balance.warehouse.site.name }}</dd>
+      <dt>Assigned Requestor</dt><dd>{{ proposal.assigned_requestor.get_username }}</dd>
+      <dt>Proposed quantity</dt><dd>{{ proposal.quantity|clean_number }} {{ proposal.stock_balance.material.unit }}</dd>
+      <dt>Need by</dt><dd>{{ proposal.needed_by }}</dd>
+      <dt>Priority</dt><dd>{% if proposal.is_urgent %}Urgent{% else %}Normal{% endif %}</dd>
+      <dt>Reason</dt><dd>{{ proposal.note }}</dd>
+      <dt>Physical count at proposal</dt><dd>{{ proposal.site_verification.observed_count|clean_number }}</dd>
+      <dt>Recorded on hand at proposal</dt><dd>{{ proposal.stock_snapshot.recorded_on_hand|clean_number }}</dd>
+      {% if proposal.site_verification.verified_at %}<dt>Count verification</dt><dd>{{ proposal.site_verification.verified_count|clean_number }} · {{ proposal.site_verification.evidence }}</dd>{% endif %}
+    </dl>
+    {% include "inventory/partials/quantity_estimate.html" %}
+    {% if proposal.needs_verification %}<p class="alert alert-warning">PR drafting is blocked until Stockroom records a count that matches the balance and supplies evidence.</p>{% endif %}
+    {% if proposal.requisition_id %}
+      <p>Linked PR <a href="{{ proposal.requisition.get_absolute_url }}">{{ proposal.requisition.reference }}</a></p>
+    {% elif can_prepare_draft %}
+      <form method="post" action="{% url 'inventory:proposal_draft' proposal.public_id %}">
+        {% csrf_token %}
+        <button class="btn btn-primary" type="submit">Prepare PR draft</button>
+      </form>
+    {% endif %}
+  </div>
+</section>
+{% if can_edit_quantity or quantity_form.is_bound %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Edit proposed quantity</h2></div>
+  <form method="post" action="{% url 'inventory:proposal_quantity' proposal.public_id %}" class="panel-body">
+    {% csrf_token %}
+    {{ quantity_form.as_p }}
+    <button class="btn" type="submit">Save quantity</button>
+  </form>
+</section>
+{% endif %}
+{% if can_verify or verification_form.is_bound %}
+<section class="panel mt">
+  <div class="panel-head"><h2>Verify physical count</h2></div>
+  <form method="post" action="{% url 'inventory:proposal_verify' proposal.public_id %}" class="panel-body">
+    {% csrf_token %}
+    {{ verification_form.as_p }}
+    <button class="btn" type="submit">Record count evidence</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

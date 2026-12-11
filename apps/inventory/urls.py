@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import proposal_views, views
 
 app_name = "inventory"
 
@@ -8,6 +8,12 @@ urlpatterns = [
     path("", views.inventory_home, name="home"),
     path("minimum/<uuid:public_id>/", views.minimum_stock, name="minimum_stock"),
     path("stock-request/", views.stock_request, name="stock_request"),
+    path("replenishment-proposals/", proposal_views.proposal_list, name="proposal_list"),
+    path("replenishment-proposals/new/", proposal_views.create, name="proposal_create"),
+    path("replenishment-proposals/<uuid:public_id>/", proposal_views.proposal_detail, name="proposal_detail"),
+    path("replenishment-proposals/<uuid:public_id>/draft/", proposal_views.proposal_draft, name="proposal_draft"),
+    path("replenishment-proposals/<uuid:public_id>/quantity/", proposal_views.proposal_quantity, name="proposal_quantity"),
+    path("replenishment-proposals/<uuid:public_id>/verify/", proposal_views.proposal_verify, name="proposal_verify"),
     path("replenishments/", views.replenishment_list, name="replenishment_list"),
     path(
         "replenishments/<uuid:public_id>/action/",

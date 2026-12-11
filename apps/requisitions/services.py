@@ -175,6 +175,9 @@ def submit_requisition(requisition, actor, note=""):
         raise ValidationError(
             "Only the requester or assigned PR owner can submit this requisition."
         )
+    from apps.inventory.replenishment import validate_proposal_submission
+
+    validate_proposal_submission(requisition, actor)
     requisition._old_status = requisition.status
     if requisition.is_urgent:
         return _route_urgent(requisition, actor, note)

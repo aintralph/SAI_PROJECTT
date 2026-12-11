@@ -1,0 +1,19 @@
+{% if estimate %}
+<section>
+  <h3>History-based quantity estimate</h3>
+  {% if estimate.unavailable_reason %}
+    <p>Estimate unavailable. {{ estimate.unavailable_reason }} Use a manual proposed quantity.</p>
+  {% else %}
+    <p>Suggested quantity <strong>{{ estimate.suggested_quantity|clean_number }}</strong></p>
+  {% endif %}
+  <dl>
+    <dt>Issue window</dt><dd>{{ estimate.window_start }} to {{ estimate.window_end }} inclusive ({{ estimate.time_zone }})</dd>
+    <dt>Qualifying completed issues</dt><dd>{{ estimate.issue_samples }}{% if estimate.issued_quantity != None %} · {{ estimate.issued_quantity|clean_number }} issued{% endif %}</dd>
+    <dt>Qualifying accepted receipt observations</dt><dd>{{ estimate.lead_time_samples }}</dd>
+    {% if estimate.average_daily_issues != None %}<dt>Average daily issues</dt><dd>{{ estimate.average_daily_issues|floatformat:"4" }}</dd>{% endif %}
+    {% if estimate.average_lead_days != None %}<dt>Average dispatch-to-inspection days</dt><dd>{{ estimate.average_lead_days|floatformat:"4" }}</dd>{% endif %}
+    {% if estimate.available_position != None %}<dt>Available position</dt><dd>{{ estimate.physical_count|clean_number }} counted − {{ estimate.reserved_quantity|clean_number }} reserved = {{ estimate.available_position|clean_number }}</dd>{% endif %}
+  </dl>
+  <p>Quantity = max(0, issues over 90 days ÷ 90 × mean lead time in days − available position). The suggestion is rounded to four decimal places.</p>
+</section>
+{% endif %}
