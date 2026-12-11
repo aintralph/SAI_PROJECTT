@@ -1,9 +1,7 @@
 {% if messages %}
-<div role="status" aria-live="polite">
-  {% for message in messages %}
-    <div class="alert{% if message.tags == 'error' %} bad{% elif message.tags == 'success' %} ok{% endif %}">
-      {{ message }}
-    </div>
-  {% endfor %}
-</div>
+  <div class="content" style="padding-bottom:0">
+    {% for message in messages %}
+      <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
+    {% endfor %}
+  </div>
 {% endif %}

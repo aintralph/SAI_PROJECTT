@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Requisitions | SAI Platform{% endblock %}
+{% block crumb %}Requisitions{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    {% if can_create_requisition %}<h1>My requisitions</h1><p>Track submitted requests and reopen drafts or returns.</p>
+    {% else %}<h1>Requisitions</h1>{% endif %}
+  </div>
+  {% if can_create_requisition %}
+    <div class="actions">
+      <a class="btn" href="{% url 'requisitions:create' %}">New requisition</a>
+    </div>
+  {% endif %}
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>{% if can_create_requisition %}My requests{% elif is_odm %}Recent requisitions{% else %}Requisition records{% endif %}</h2>
+    <form class="inline" method="get">
+      <input class="input" type="search" name="q" value="{{ query }}" placeholder="Search reference or item" aria-label="Search reference or item">
+      <select class="input" name="status" aria-label="Requisition status">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}"{% if value == selected_status %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+    </form>
+  </div>
+  {% if is_odm %}
+    {% include "requisitions/partials/recent_table.html" with requisitions=requisitions empty_title="No requisitions found" empty_message="Try adjusting the filters." only %}
+  {% else %}
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr><th>Reference</th>{% if not can_create_requisition %}<th>Requester</th>{% endif %}<th>Status</th><th>Urgency</th><th>Needed by</th><th>Created</th><th>Action</th></tr>
+      </thead>
+      <tbody>
+        {% for requisition in requisitions %}
+          <tr>
+            <td><span class="mono">{{ requisition.reference }}</span></td>
+            {% if not can_create_requisition %}<td>{{ requisition.requester.get_full_name|default:requisition.requester.get_username }}</td>{% endif %}
+            <td>
+              <span class="badge badge-neutral">{{ requisition.get_status_display }}</span>
+            </td>
+            <td>
+              {% if requisition.is_urgent %}
+                <span class="badge badge-neutral">Urgent · {{ requisition.get_urgency_source_display }}</span>
+              {% else %}
+                <span class="muted">No</span>
+              {% endif %}
+            </td>
+            <td>{{ requisition.needed_by|date:"Y-m-d"|default:"—" }}</td>
+            <td>{{ requisition.created_at|date:"Y-m-d H:i" }}</td>
+            <td><a class="btn btn-sm" href="{{ requisition.get_absolute_url }}">{{ requisition.action_label }}</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="{% if can_create_requisition %}6{% else %}7{% endif %}"><div class="empty"><h3>No requisitions found</h3><p>Try adjusting the filters.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

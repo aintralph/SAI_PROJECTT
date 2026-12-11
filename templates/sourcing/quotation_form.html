@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Record quotation | {{ rfq.reference }}{% endblock %}
+{% block crumb %}Procurement / Quotations{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Record quotation</h1>
+    <p><a class="quotation-link mono" href="{{ rfq.get_absolute_url }}">{{ rfq.reference }}</a> · {{ rfq.requisition.reference }}</p>
+  </div>
+</div>
+{% if demo_revision %}
+  <div class="alert alert-info">Simulated revised quotation. Review the proposed supplier terms and previous line values before recording this demo offer.</div>
+{% elif demo_packet %}
+  <p><a class="btn btn-ghost" href="?demo=1">Load simulated supplier revision</a></p>
+{% endif %}
+<form method="post" id="quotation-form" class="stack" data-ai-context-rfq="{{ rfq.reference }}"
+      data-ai-context-requisition="{{ rfq.requisition.reference }}">
+  {% csrf_token %}
+  <section class="panel">
+    <div class="panel-head"><h2>Supplier quote</h2></div>
+    <div class="panel-body">
+      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="quotation-fields">
+        {% include "sourcing/partials/quotation_field.html" with field=form.supplier searchable=True only %}
+        {% include "sourcing/partials/quotation_field.html" with field=form.reference only %}
+        {% include "sourcing/partials/quotation_field.html" with field=form.currency only %}
+      </div>
+      <div class="form-grid mt">
+        {% include "sourcing/partials/quotation_field.html" with field=form.evidence_reference only %}
+      </div>
+      <details class="quotation-details"{% if form.valid_until.value or form.notes.value or form.valid_until.errors or form.notes.errors %} open{% endif %}>
+        <summary>Validity and quote notes</summary>
+        <div class="form-grid">
+          {% include "sourcing/partials/quotation_field.html" with field=form.valid_until only %}
+          {% include "sourcing/partials/quotation_field.html" with field=form.notes only %}
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Items and pricing</h2>
+      <span class="count">{{ quotation_rows|length }} item{{ quotation_rows|length|pluralize }}</span>
+    </div>
+    {% for row in quotation_rows %}
+      <div class="quotation-item" role="group" aria-labelledby="quote-item-{{ row.line.id }}"
+           data-quote-quantity="{{ row.line.quantity|clean_number }}"
+           data-ai-context-material="{{ row.line.display_description }}"
+           data-ai-context-specification="{{ row.line.specification }}"
+           data-ai-context-quantity="{{ row.line.quantity|clean_number }} {{ row.line.unit }} requested">
+        <div class="quotation-item-grid">
+          <div class="quotation-item-name">
+            <h3 id="quote-item-{{ row.line.id }}">{{ row.line.display_description }}</h3>
+            <p class="muted">{{ row.line.quantity|clean_number }} {{ row.line.unit }} requested</p>
+          </div>
+          {% include "sourcing/partials/quotation_field.html" with field=row.form.unit_price only %}
+          {% include "sourcing/partials/quotation_field.html" with field=row.form.lead_time_days only %}
+          <div class="quotation-line-total" data-quote-preview hidden>
+            <span class="muted">Line total</span>
+            <strong data-quote-line-total>—</strong>
+          </div>
+        </div>
+        {% if row.line.specification %}
+          <details class="quotation-details">
+            <summary>View requested specification</summary>
+            <p class="quotation-spec">{{ row.line.specification }}</p>
+          </details>
+        {% endif %}
+        <div class="quotation-warranty">
+          {% include "sourcing/partials/quotation_field.html" with field=row.form.warranty only %}
+        </div>
+      </div>
+    {% empty %}
+      <div class="panel-body"><p class="muted">This RFQ has no items to price.</p></div>
+    {% endfor %}
+  </section>
+
+  <div class="quotation-actions">
+    <div class="quotation-total" data-quote-preview hidden>
+      <span class="muted">Quotation total</span>
+      <strong data-quote-total>—</strong>
+      <span class="hint" data-quote-progress role="status"></span>
+    </div>
+    <div class="row">
+      <a class="btn btn-ghost" href="{{ rfq.get_absolute_url }}">Cancel</a>
+      {% if quotation_rows %}<button class="btn btn-primary" type="submit" data-once>Save quotation</button>{% endif %}
+    </div>
+  </div>
+</form>
+{% endblock %}
+{% block page_js %}
+<script defer src="{% static 'js/quotation-pricing.js' %}"></script>
+{% endblock %}

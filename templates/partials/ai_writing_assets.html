@@ -1,0 +1,6 @@
+{% load static %}
+{% if primary_role %}
+  <meta name="sai-writing-url" content="{% url 'ai_writing_assist' %}"{% if admin_mode %} data-admin{% endif %}>
+  <link rel="stylesheet" href="{% static 'css/ai-writing.css' %}">
+  <script defer src="{% static 'js/ai-writing.js' %}?v=5"></script>
+{% endif %}

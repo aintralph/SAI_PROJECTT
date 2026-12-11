@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}{{ rfq.reference }} | Sourcing{% endblock %}
+{% block crumb %}{% if can_manage_sourcing %}Procurement{% else %}Sourcing{% endif %} / {{ rfq.reference }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ rfq.reference }}</h1>
+    <p>{{ rfq.requisition.reference }} · {{ rfq.get_status_display }} · buyer {{ rfq.buyer.get_username|default:"—" }}</p>
+  </div>
+  <div class="actions"><span class="badge badge-neutral">{{ rfq.get_status_display }}</span></div>
+</div>
+
+<div class="cols rfq-detail" data-ai-context-rfq="{{ rfq.reference }}"
+     data-ai-context-requisition="{{ rfq.requisition.reference }}">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Requisition lines</h2><span class="count">{{ requisition_line_rows|length }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>#</th><th>Type</th><th>Item</th><th>Specification</th><th>Quantity</th><th>Stock available</th></tr></thead>
+          <tbody>
+            {% for row in requisition_line_rows %}
+              <tr>
+                <td>{{ row.line.line_no }}</td>
+                <td>{{ row.line.item_type_label }}</td>
+                <td>{{ row.line.display_description }}</td>
+                <td>{{ row.line.specification|default:"—" }}</td>
+                <td>{{ row.line.quantity|clean_number }} {{ row.line.unit }}</td>
+                <td>
+                  {% if row.stock_available is not None %}
+                    {{ row.stock_available|clean_number }} {{ row.line.unit }}
+                  {% else %}—{% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" id="quotation-comparison" aria-labelledby="quotation-comparison-title">
+      <div class="panel-head">
+        <h2 id="quotation-comparison-title">Quotation comparison</h2>
+        <span class="count">{{ quotation_rows|length }}</span>
+        {% if rfq.is_open and can_manage_sourcing %}
+          <div class="right">
+            <a class="btn btn-sm" href="{% url 'sourcing:quotation_create' rfq.public_id %}">Record quotation</a>
+          </div>
+        {% endif %}
+      </div>
+      {% if rfq.comparison_criteria or rfq.is_open and can_manage_sourcing %}
+        <section class="panel-body rfq-comparison-criteria" id="approved-criteria" aria-labelledby="approved-criteria-title">
+          <div class="row">
+            <h3 id="approved-criteria-title">Approved criteria</h3>
+            {% if rfq.is_open and can_manage_sourcing %}
+              <a class="btn btn-sm btn-ghost" href="{% url 'sourcing:rfq_edit_criteria' rfq.public_id %}">Edit criteria</a>
+            {% endif %}
+          </div>
+          {% if comparison_criteria_html %}
+            <div class="rfq-criteria-text">{{ comparison_criteria_html }}</div>
+          {% else %}
+            <p class="muted">No comparison criteria recorded.</p>
+          {% endif %}
+        </section>
+      {% endif %}
+      {% if quotation_rows %}
+        <div class="panel-body stack-sm">
+          {% for row in quotation_rows %}
+            {% include "sourcing/partials/quotation_offer.html" with row=row rfq=rfq can_award=can_award csrf_token=csrf_token only %}
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty"><h3>No quotations recorded</h3><p>Record at least one supplier quotation to continue.</p></div>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>RFQ details</h2></div>
+      <div class="panel-body stack-sm">
+        <dl class="rfq-facts rfq-details-facts">
+          <div>
+            <dt>Requisition</dt>
+            <dd><a class="quotation-link" href="{{ rfq.requisition.get_absolute_url }}">{{ rfq.requisition.reference }}</a></dd>
+          </div>
+          <div><dt>Status</dt><dd>{{ rfq.get_status_display }}</dd></div>
+          <div><dt>Issued</dt><dd>{{ rfq.issued_at|date:"Y-m-d H:i"|default:"—" }}</dd></div>
+          <div><dt>Due</dt><dd>{{ rfq.due_at|date:"Y-m-d"|default:"—" }}</dd></div>
+        </dl>
+        {% if rfq.notes %}
+          <dl class="rfq-facts rfq-instructions">
+            <div><dt>Supplier instructions</dt><dd>{{ rfq.notes|linebreaksbr }}</dd></div>
+          </dl>
+        {% endif %}
+      </div>
+    </section>
+    {% if can_manage_sourcing %}
+      <section class="panel">
+        <div class="panel-head"><h2>Supplier outreach</h2></div>
+        <div class="panel-body stack-sm rfq-outreach">
+          <a class="btn btn-ghost rfq-download" href="{% url 'sourcing:supplier_brief' rfq.public_id %}">Download supplier RFQ</a>
+          {% if rfq.outreach_reference %}
+            <dl class="rfq-facts rfq-outreach-reference">
+              <div><dt>Saved channel reference</dt><dd>{{ rfq.outreach_reference }}</dd></div>
+            </dl>
+          {% endif %}
+          {% if rfq.is_open %}
+            <form method="post" action="{% url 'sourcing:record_outreach' rfq.public_id %}" class="stack-sm">
+              {% csrf_token %}
+              <div class="field">
+                <label for="outreach-reference">Authorized channel reference</label>
+                <input class="input" id="outreach-reference" name="reference" maxlength="255" aria-describedby="outreach-reference-hint" required>
+                <p class="hint" id="outreach-reference-hint">Enter the reference after sending the brief through the approved channel.</p>
+              </div>
+              <button class="btn" type="submit">Record supplier outreach</button>
+            </form>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+    {% if award %}
+      <section class="panel">
+        <div class="panel-head"><h2>Award</h2></div>
+        <div class="panel-body">
+          <p><b>{{ award.quotation.supplier.name }}</b> · {{ award.quotation.total_amount|grouped_currency_amount:award.quotation.currency }}</p>
+          <p class="hint">{{ award.rationale|default:"No rationale recorded." }}</p>
+          {% if award.purchase_order %}
+            <a class="btn" href="{{ award.purchase_order.get_absolute_url }}">Open {{ award.purchase_order.reference }}</a>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

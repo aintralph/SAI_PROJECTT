@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}{{ issue.reference }} | Inventory{% endblock %}
+{% block crumb %}Inventory / Issues / {{ issue.reference }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ issue.reference }}</h1><p>{{ issue.material.code }} · {{ issue.material.name }} · requested by {{ issue.requester.get_username }}</p></div>
+  <div class="actions"><span class="badge badge-neutral">{{ issue.get_status_display }}</span></div>
+</div>
+
+<div class="cols" data-ai-context-material="{{ issue.material.code }} - {{ issue.material.name }}"
+     data-ai-context-quantity="{{ issue.quantity|clean_number }} {{ issue.unit }} requested"
+     data-ai-context-requisition="{{ issue.requisition.reference }}">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Issue details</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Material</dt><dd>{{ issue.material.code }} · {{ issue.material.name }}</dd>
+          <dt>Requested</dt><dd>{{ issue.quantity|clean_number }} {{ issue.unit }}</dd>
+          <dt>Issued</dt><dd>{{ issue.issued_quantity|default:0|clean_number }} {{ issue.unit }}</dd>
+          <dt>Warehouse</dt><dd>{{ issue.warehouse.name|default:"—" }}</dd>
+          <dt>Requested by</dt><dd>{{ issue.requester.get_username }}</dd>
+          <dt>Linked requisition</dt>
+          <dd>{% if can_open_requisition %}<a href="{{ issue.requisition.get_absolute_url }}">{{ issue.requisition.reference }}</a>{% elif issue.requisition %}{{ issue.requisition.reference }}{% else %}—{% endif %}</dd>
+          <dt>Requested at</dt><dd>{{ issue.created_at|date:"Y-m-d H:i" }}</dd>
+          <dt>Issued at</dt><dd>{{ issue.issued_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+          <dt>Acknowledged</dt><dd>{{ issue.acknowledged_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+        {% if issue.note %}<p class="note">{{ issue.note }}</p>{% endif %}
+        {% if issue.dispute_reason %}
+          <p><b>Dispute reason</b> {{ issue.get_dispute_reason_display }}</p>
+          <p><b>Evidence</b> {{ issue.dispute_evidence|linebreaksbr }}</p>
+        {% endif %}
+        {% if issue.replenishment_review_requested_at %}<p class="note">Missing quantity referred to Stockroom for replenishment review.</p>{% endif %}
+        {% if referral_note %}<p><b>Review note</b> {{ referral_note|linebreaksbr }}</p>{% endif %}
+        {% if issue.dispute_note %}<div class="alert alert-error">Dispute: {{ issue.dispute_note }}</div>{% endif %}
+        {% if issue.resolution_note %}<div class="alert alert-info">Resolution: {{ issue.resolution_note }}</div>{% endif %}
+      </div>
+    </section>
+  </div>
+
+  <aside class="stack">
+    {% if can_issue_stock %}
+      <section class="panel">
+        <div class="panel-head"><h2>Issue stock</h2></div>
+        <div class="panel-body">
+          <form method="post" action="{% url 'inventory:issue_action' issue.public_id %}" class="stack">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="issue">
+            <div class="field">
+              <label for="warehouse">Warehouse</label>
+              <select class="input" id="warehouse" name="warehouse" required>
+                {% for warehouse in warehouses %}
+                  <option value="{{ warehouse.id }}">{{ warehouse.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <button class="btn" type="submit">Issue {{ issue.quantity|clean_number }} {{ issue.unit }}</button>
+          </form>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if can_acknowledge %}
+      <section class="panel">
+        <div class="panel-head"><h2>Acknowledge receipt</h2></div>
+        <div class="panel-body">
+          <form method="post" action="{% url 'inventory:issue_action' issue.public_id %}" class="stack">
+            {% csrf_token %}
+            <div class="field">
+              <label for="note">Note</label>
+              <textarea class="input" id="note" name="note" rows="2" data-ai-writing="Stock issue acceptance or dispute note"></textarea>
+            </div>
+            <div class="actions">
+              <button class="btn" type="submit" name="action" value="acknowledge">Accept issue</button>
+
+            </div>
+          </form>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if can_acknowledge %}
+      <section class="panel">
+        <div class="panel-head"><h2>Raise a dispute ticket</h2></div>
+        <form class="panel-body stack" method="post" action="{% url 'inventory:issue_action' issue.public_id %}">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="dispute">
+          <div class="field"><label for="dispute-material">Material</label><input class="input" id="dispute-material" value="{{ issue.material.name }}" readonly></div>
+          {% for field in dispute_form %}
+            <div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+          {% endfor %}
+          <button class="btn btn-ghost" type="submit">Submit dispute</button>
+        </form>
+      </section>
+    {% endif %}
+    {% if can_resolve %}
+      <section class="panel">
+        <div class="panel-head"><h2>Resolve dispute</h2></div>
+        <div class="panel-body">
+          <form method="post" action="{% url 'inventory:issue_action' issue.public_id %}" class="stack">
+            {% csrf_token %}
+
+            <div class="field">
+              <label for="resolution">Resolution</label>
+              <textarea class="input" id="resolution" name="note" rows="3" data-ai-writing="Stock issue resolution" required></textarea>
+            </div>
+            <button class="btn" type="submit" name="action" value="resolve">Record resolution</button>
+            {% if issue.dispute_reason == 'missing' and not issue.replenishment_review_requested_at %}
+              <button class="btn btn-ghost" type="submit" name="action" value="request_replenishment_review">Request a replenishment review</button>
+            {% endif %}
+          </form>
+        </div>
+      </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Receiving | SAI Platform{% endblock %}
+{% block crumb %}Receiving{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{% if can_record_delivery %}Receiving{% else %}Delivery records{% endif %}</h1>
+    {% if can_record_delivery %}<p>Record incoming deliveries and inspect the goods before accepting stock.</p>{% endif %}
+  </div>
+</div>
+
+{% if demo_orders %}
+<section class="panel">
+  <div class="panel-head"><h2>Expected demo deliveries</h2></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Purchase order</th><th>Supplier</th><th>Warranty</th><th>Action</th></tr></thead>
+      <tbody>
+      {% for po in demo_orders %}
+        <tr>
+          <td>{{ po.reference }}</td><td>{{ po.supplier.name }}</td>
+          <td>{{ po.demo_warranties|join:", "|default:"No warranty recorded" }}{% if po.demo_note %}<p class="hint">{{ po.demo_note }}</p>{% endif %}</td>
+          <td><a class="btn btn-ghost" href="{% url 'receiving:create' po.public_id %}">Record demo receipt</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+<section class="panel mt" id="pending-inspection">
+  <div class="panel-head"><h2>Pending inspection</h2><span class="count">{{ pending_inspection|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Delivery</th><th>PO</th><th>Supplier</th><th>Warehouse</th><th>Received</th><th></th></tr></thead>
+      <tbody>
+        {% for delivery in pending_inspection %}
+          <tr>
+            <td><a href="{{ delivery.get_absolute_url }}">{{ delivery.reference }}</a></td>
+            <td>{{ delivery.purchase_order.reference }}</td>
+            <td>{{ delivery.supplier.name }}</td>
+            <td>{{ delivery.warehouse.name }}</td>
+            <td>{{ delivery.received_at|date:"Y-m-d H:i" }}</td>
+            <td>
+              {% if can_inspect %}
+                <a class="btn" href="{% url 'receiving:inspect' delivery.public_id %}">Inspect</a>
+              {% else %}
+                <span class="muted">Awaiting Stockroom</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6"><div class="empty"><h3>Nothing pending inspection</h3><p>Recorded deliveries appear here until the Stockroom inspects them.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel mt" id="awaiting-receipt">
+  <div class="panel-head"><h2>Awaiting receipt</h2><span class="count">{{ awaiting|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>PO</th><th>Supplier</th><th>Requisition</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for po in awaiting %}
+          <tr>
+            <td><a href="{{ po.get_absolute_url }}">{{ po.reference }}</a></td>
+            <td>{{ po.supplier.name }}</td>
+            <td>{{ po.requisition.reference }}</td>
+            <td><span class="badge badge-neutral">{{ po.get_status_display }}</span></td>
+            <td>
+              {% if can_record_delivery %}
+                <a class="btn" href="{% url 'receiving:create' po.public_id %}">Receive delivery</a>
+              {% else %}
+                <span class="muted">Read-only</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5"><div class="empty"><h3>Nothing awaiting receipt</h3><p>Sent purchase orders will appear here.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel mt">
+  <div class="panel-head"><h2>Recent deliveries</h2><span class="count">{{ deliveries|length }}</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Delivery</th><th>PO</th><th>Supplier</th><th>Warehouse</th><th>Status</th><th>Received</th></tr></thead>
+      <tbody>
+        {% for delivery in deliveries %}
+          <tr>
+            <td><a href="{{ delivery.get_absolute_url }}">{{ delivery.reference }}</a></td>
+            <td>{{ delivery.purchase_order.reference }}</td>
+            <td>{{ delivery.supplier.name }}</td>
+            <td>{{ delivery.warehouse.name }}</td>
+            <td><span class="badge badge-neutral">{{ delivery.get_status_display }}</span></td>
+            <td>{{ delivery.received_at|date:"Y-m-d H:i" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6"><div class="empty"><h3>No deliveries</h3><p>Record a receipt from an awaiting purchase order.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

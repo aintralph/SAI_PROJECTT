@@ -1,0 +1,52 @@
+<div class="line-card{% if item_form.errors %} line-card-error{% endif %}" data-line-form>
+  {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
+  <div class="line-delete-input">{{ item_form.DELETE }}</div>
+  <div class="line-card-head">
+    <span class="line-index" data-line-number>1</span>
+    <div class="line-type-wrap">
+      <label class="visually-hidden" for="{{ item_form.item_type.id_for_label }}">Item type</label>
+      {{ item_form.item_type }}
+    </div>
+    <div class="line-card-actions">
+      <button class="btn btn-sm btn-danger-ghost" type="button" data-remove-line title="Remove this line">Remove</button>
+    </div>
+  </div>
+  <div class="line-card-body">
+    <div class="line-field line-field-item">
+      <span class="line-label">Item</span>
+      <div data-standard-field>
+        {{ item_form.material }}
+      </div>
+      <div data-non-standard-field hidden>
+        {{ item_form.description }}
+      </div>
+    </div>
+    <div class="line-field line-field-qty">
+      <label class="line-label" for="{{ item_form.quantity.id_for_label }}">Qty</label>
+      {{ item_form.quantity }}
+    </div>
+    <div class="line-field line-field-unit">
+      <label class="line-label" for="{{ item_form.unit.id_for_label }}">Unit</label>
+      {{ item_form.unit }}
+    </div>
+    <div class="line-field line-field-price">
+      <label class="line-label" for="{{ item_form.estimated_unit_price.id_for_label }}">Est. price</label>
+      {{ item_form.estimated_unit_price }}
+    </div>
+    <div class="line-field line-field-spec">
+      <div class="line-spec-head">
+        <label class="line-label" for="{{ item_form.specification.id_for_label }}">Specification <span class="line-label-optional">optional</span></label>
+        <button class="btn btn-sm line-ai-btn" type="button" data-ai-spec>Draft with AI</button>
+      </div>
+      {{ item_form.specification }}
+      <p class="hint line-ai-status" data-ai-status role="status"></p>
+    </div>
+  </div>
+  {% if item_form.errors %}
+    <div class="line-errors">
+      {% for field, errors in item_form.errors.items %}
+        {% for error in errors %}<p>{{ error }}</p>{% endfor %}
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>

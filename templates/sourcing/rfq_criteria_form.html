@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Edit comparison criteria | {{ rfq.reference }}{% endblock %}
+{% block crumb %}Procurement / {{ rfq.reference }} / Edit criteria{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Edit comparison criteria</h1>
+    <p><a class="quotation-link" href="{{ rfq.get_absolute_url }}#approved-criteria">{{ rfq.reference }}</a></p>
+  </div>
+</div>
+
+<form method="post" class="form form-wide">
+  {% csrf_token %}
+  <section class="panel">
+    <div class="panel-body">
+      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="field">
+        {{ form.comparison_criteria.label_tag }}
+        {{ form.comparison_criteria }}
+        {{ form.comparison_criteria.errors }}
+        <p class="hint" id="{{ form.comparison_criteria.auto_id }}_helptext">{{ form.comparison_criteria.help_text }}</p>
+      </div>
+    </div>
+  </section>
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">Save criteria</button>
+    <a class="btn btn-ghost" href="{{ rfq.get_absolute_url }}#approved-criteria">Cancel</a>
+  </div>
+</form>
+{% endblock %}

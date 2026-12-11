@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}New requisition | SAI Platform{% endblock %}
+{% block crumb %}Requisitions / New{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>New requisition</h1><p>Add catalog items or describe non-standard materials. The summary updates as you work.</p></div>
+</div>
+
+<form method="post" class="requisition-form" id="requisition-form" data-currency="{{ currency }}" data-spec-ai-url="{% url 'requisitions:api_spec_draft' %}" data-justification-ai-url="{% url 'requisitions:api_justification_draft' %}">
+  {% csrf_token %}
+  <div class="requisition-layout">
+    <div class="stack">
+      <section class="panel">
+        <div class="panel-head"><h2>Request details</h2></div>
+        <div class="panel-body">
+          {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+          <div class="form-grid">
+            <div class="field">
+              <label for="{{ form.needed_by.id_for_label }}">Needed by</label>
+              {{ form.needed_by }}
+              {% if form.needed_by.errors %}<div class="err">{{ form.needed_by.errors }}</div>{% endif %}
+            </div>
+            <div class="field">
+              <label for="{{ form.urgency.id_for_label }}">Urgent requirement?</label>
+              <div class="radio-row">{{ form.urgency }}</div>
+              {% if form.urgency.errors %}<div class="err">{{ form.urgency.errors }}</div>{% endif %}
+            </div>
+            <div class="field">
+              <label for="{{ form.evidence_reference.id_for_label }}">Supporting evidence reference</label>
+              {{ form.evidence_reference }}{{ form.evidence_reference.errors }}
+            </div>
+            <div class="field role-field" data-justification-field{% if form.urgency.value != "yes" %} hidden{% endif %}>
+              <div class="field-head">
+                <label for="{{ form.justification.id_for_label }}">Justification</label>
+                <button class="btn btn-sm line-ai-btn" type="button" data-ai-justification>Draft with AI</button>
+              </div>
+              {{ form.justification }}
+              <p class="hint line-ai-status" data-justification-ai-status role="status"></p>
+              {% if form.justification.errors %}<div class="err">{{ form.justification.errors }}</div>{% endif %}
+            </div>
+          </div>
+          {% if form.urgency.help_text %}<p class="hint" data-urgency-help{% if form.urgency.value == "yes" %} hidden{% endif %}>{{ form.urgency.help_text }}</p>{% endif %}
+          <div class="alert alert-warning" data-urgency-warning{% if form.urgency.value != "yes" %} hidden{% endif %}>
+            Urgent requests bypass approvals and go directly to Purchasing. Save &amp; submit will route this request immediately.
+          </div>
+        </div>
+      </section>
+
+      <section class="panel line-editor">
+        <div class="panel-head">
+          <h2>Items</h2>
+          <span class="count" data-line-count-label>{{ formset.total_form_count }} line{{ formset.total_form_count|pluralize }}</span>
+        </div>
+        <div class="panel-body">
+          {{ formset.management_form }}
+          {% if formset.non_form_errors %}<div class="alert alert-error">{{ formset.non_form_errors }}</div>{% endif %}
+          <div class="line-list" id="line-rows">
+            {% for item_form in formset %}
+              {% include "requisitions/partials/line_form_row.html" with item_form=item_form %}
+            {% endfor %}
+          </div>
+          <button class="btn btn-block line-add-btn" type="button" data-add-line="standard">+ Add item</button>
+          <p class="hint line-editor-hint">At least one line is required. Switch a line's type to add a non-standard material.</p>
+          <template id="empty-line-row">
+            {% include "requisitions/partials/line_form_row.html" with item_form=formset.empty_form %}
+          </template>
+        </div>
+      </section>
+    </div>
+
+    <aside class="requisition-summary panel">
+      <div class="panel-head"><h2>Summary</h2></div>
+      <div class="panel-body">
+        <dl class="summary-kv">
+          <dt>Lines</dt><dd data-summary-lines>{{ formset.total_form_count }}</dd>
+          <dt>Standard</dt><dd data-summary-standard>0</dd>
+          <dt>Non-standard</dt><dd data-summary-nonstandard>0</dd>
+          <dt>Estimated total</dt><dd data-summary-total>₱0.00</dd>
+        </dl>
+        <ul class="checklist" data-checklist>
+          <li data-check="lines">At least one line</li>
+          <li data-check="valid">Every line has a quantity and item</li>
+        </ul>
+        <p class="hint" data-urgency-summary>{% if form.urgency.value == "yes" %}Urgent — routed directly to Purchasing{% else %}Normal request{% endif %}</p>
+      </div>
+    </aside>
+  </div>
+
+  <div class="requisition-action-bar">
+    <p class="hint action-hint">Nothing is saved until you choose an action.</p>
+    <div class="actions">
+      <a class="btn btn-ghost" href="{% url 'requisitions:list' %}">Cancel</a>
+      <button class="btn" type="submit" name="save_action" value="draft">Save draft</button>
+      <button class="btn btn-primary" type="submit" name="save_action" value="submit">Save &amp; submit</button>
+    </div>
+  </div>
+</form>
+{% endblock %}
+{% block page_js %}
+  {% load static %}
+  <script defer src="{% static 'js/requisition-lines.js' %}?v=13"></script>
+{% endblock %}

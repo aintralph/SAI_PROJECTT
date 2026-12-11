@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% block title %}{{ po.reference }} | Purchasing{% endblock %}
+{% block crumb %}Purchasing / {{ po.reference }}{% endblock %}
+{% block topbar_actions %}
+  {% if can_record_delivery %}
+    <a class="btn" href="{% url 'receiving:create' po.public_id %}">Receive delivery</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ po.reference }}</h1>
+    <p>{{ po.supplier.name }} · {{ po.requisition.reference }} · {{ po.get_status_display }}</p>
+  </div>
+  <div class="actions"><span class="badge badge-neutral">{{ po.get_status_display }}</span></div>
+</div>
+
+<div class="cols" data-ai-context-purchase-order="{{ po.reference }}"
+     data-ai-context-requisition="{{ po.requisition.reference }}" data-ai-context-supplier="{{ po.supplier.name }}">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Lines</h2><span class="count">{{ po.lines.count }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>#</th><th>Item</th><th>Quantity</th><th>Unit price</th><th>Line total</th></tr></thead>
+          <tbody>
+            {% for line in po.lines.all %}
+              <tr>
+                <td>{{ line.line_no }}</td>
+                <td>{{ line.description }}</td>
+                <td>{{ line.quantity|clean_number }} {{ line.unit }}</td>
+                <td>{{ line.unit_price|currency_amount:po.currency }}</td>
+                <td>{{ line.line_total|currency_amount:po.currency }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot><tr><th colspan="4">Total</th><th>{{ po.total|currency_amount:po.currency }}</th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+
+    {% if can_view_sourcing %}
+    <section class="panel mt">
+      <div class="panel-head">
+        <h2>Supplier recommendation</h2>
+        <a class="btn btn-ghost btn-sm" href="{{ po.award.rfq.get_absolute_url }}">View quotation comparison</a>
+      </div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Selected supplier</dt><dd>{{ po.supplier.name }}</dd>
+          <dt>Quotation reference</dt><dd>{{ po.award.quotation.reference }}</dd>
+          {% if po.award.quotation.evidence_reference %}<dt>Quote evidence</dt><dd>{{ po.award.quotation.evidence_reference }}</dd>{% endif %}
+          <dt>Recommendation rationale</dt><dd>{{ po.award.rationale|default:"?"|linebreaksbr }}</dd>
+        </dl>
+      </div>
+    </section>
+    {% endif %}
+    {% if show_approvals %}
+    <section class="panel mt">
+      <div class="panel-head"><h2>Approvals</h2></div>
+      <div class="panel-body">
+        <ul class="timeline">
+          {% for approval in po.approvals.all %}
+            <li>
+              <b>Step {{ approval.step }} · {{ approval.role_name }}</b>
+              <span class="badge badge-neutral">{{ approval.get_status_display }}</span>
+              {% if approval.approver %}<span class="muted"> · {{ approval.approver.get_username }}</span>{% endif %}
+              {% if approval.note %}<p class="small">{{ approval.note }}</p>{% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+
+    {% endif %}
+
+    <section class="panel mt">
+      <div class="panel-head"><h2>Deliveries</h2><span class="count">{{ deliveries|length }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Delivery</th><th>Warehouse</th><th>Status</th><th>End-user acceptance</th><th>Received</th><th>Action</th></tr></thead>
+          <tbody>
+            {% for delivery in deliveries %}
+              <tr>
+                <td><span class="mono">{{ delivery.reference }}</span></td>
+                <td>{{ delivery.warehouse.name }}</td>
+                <td><span class="badge badge-neutral">{{ delivery.get_status_display }}</span></td>
+                <td><span class="badge badge-neutral">{{ delivery.get_end_user_status_display }}</span></td>
+                <td>{{ delivery.received_at|date:"Y-m-d H:i" }}</td>
+                <td><a class="btn btn-sm" href="{{ delivery.get_absolute_url }}">View</a></td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="6"><div class="empty"><h3>No deliveries recorded</h3><p>Stockroom receipts for this PO will appear here.</p></div></td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Details</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Requisition</dt><dd>{% if can_open_requisition %}<a href="{{ po.requisition.get_absolute_url }}">{{ po.requisition.reference }}</a>{% else %}{{ po.requisition.reference }}{% endif %}</dd>
+          <dt>Supplier</dt><dd>{{ po.supplier.name }}</dd>
+          <dt>Total</dt><dd>{{ po.total|currency_amount:po.currency }}</dd>
+          <dt>Created</dt><dd>{{ po.created_at|date:"Y-m-d H:i" }}</dd>
+          <dt>Approved</dt><dd>{{ po.approved_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+          <dt>Sent</dt><dd>{{ po.sent_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+      </div>
+    </section>
+
+    {% if can_manage_sourcing and po.status == 'returned' %}
+      <section class="panel mt">
+        <div class="panel-head"><h2>Revise supplier quotation</h2></div>
+        <div class="panel-body">
+          {% if demo_quote %}
+            <h3>Simulated supplier response</h3>
+            {% if demo_quote.payload.supplier_note %}
+              <p>{{ demo_quote.payload.supplier_note }}</p>
+              <p class="hint">{{ demo_quote.payload.source }}</p>
+            {% else %}<p class="hint">Supplier demo preview is queued.</p>{% endif %}
+          {% endif %}
+          <p>Open a new RFQ cycle for the requisition. The revised order will go through both reviews.</p>
+          {% if po.requisition.status == 'approved' %}
+            <a class="btn btn-primary" href="{% url 'sourcing:rfq_create' %}?requisition={{ po.requisition.public_id }}">Start revised RFQ</a>
+          {% else %}
+            <a class="btn btn-ghost" href="{% url 'sourcing:home' %}#rfqs">View RFQs</a>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+    {% if can_approve or awaiting_authority or can_send or can_acknowledge %}
+    <section class="panel mt">
+      <div class="panel-head"><h2>Actions</h2></div>
+      <div class="panel-body stack-sm">
+        {% if can_approve %}
+          <form method="post" action="{% url 'purchasing:action' po.public_id %}" class="stack-sm">
+            {% csrf_token %}
+            <div class="field">
+              <label for="note">Decision note</label>
+              <textarea class="input" id="note" name="note" rows="3" placeholder="Required for return or rejection" data-ai-writing="Purchase order decision note"></textarea>
+            </div>
+            <div class="button-row">
+              <button class="btn" name="action" value="approve" type="submit">{% if can_review_po %}Endorse{% else %}Approve{% endif %}</button>
+              <button class="btn btn-ghost" name="action" value="return" type="submit">Return</button>
+              <button class="btn btn-danger" name="action" value="reject" type="submit">Reject</button>
+            </div>
+          </form>
+        {% elif awaiting_authority %}
+          <div class="alert alert-warning">
+            <div>
+              <b>Awaiting confirmed authority</b><br>
+              {% if approval_limit is None %}
+                This workspace has no {{ po.currency }} approval limit configured for Strategic Leads.
+              {% else %}
+                This PO totals {{ po.total|grouped_currency_amount:po.currency }} and exceeds the Strategic Lead limit of {{ approval_limit|grouped_currency_amount:po.currency }}.
+              {% endif %}
+            </div>
+          </div>
+          <div><a class="btn btn-ghost btn-sm" href="{% url 'purchasing:list' %}?queue=authority">View orders awaiting authority</a></div>
+        {% elif can_send %}
+          <form method="post" action="{% url 'purchasing:action' po.public_id %}">
+            {% csrf_token %}
+            <button class="btn" name="action" value="send" type="submit">Send to supplier</button>
+          </form>
+        {% elif can_acknowledge %}
+          <form method="post" action="{% url 'purchasing:action' po.public_id %}" class="stack-sm">
+            {% csrf_token %}
+            <div class="field">
+              <label for="note">Acknowledgement note</label>
+              <textarea class="input" id="note" name="note" rows="2" placeholder="Supplier acknowledgement reference or note" data-ai-writing="Supplier acknowledgement note"></textarea>
+            </div>
+            <button class="btn" name="action" value="acknowledge" type="submit">Record supplier acknowledgement</button>
+          </form>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

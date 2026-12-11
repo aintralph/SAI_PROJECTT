@@ -1,27 +1,24 @@
-"""
-URL configuration for config project.
+"""Root URL configuration."""
 
-The `urlpatterns` list routes URLs to views. For more information please see:
-    https://docs.djangoproject.com/en/6.1/topics/http/urls/
-Examples:
-Function views
-    1. Add an import:  from my_app import views
-    2. Add a URL to urlpatterns:  path('', views.home, name='home')
-Class-based views
-    1. Add an import:  from other_app.views import Home
-    2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
-Including another URLconf
-    1. Import the include() function: from django.urls import include, path
-    2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
-"""
 from django.contrib import admin
 from django.urls import include, path
 
-from accounts.views import root_redirect
+from common.writing_ai import assist_writing
+
+admin.site.site_header = "SAI Platform administration"
+admin.site.site_title = "SAI Platform admin"
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
-    path('', root_redirect, name='root'),
-    path('workspace/', include('operations.urls')),
-    path('accounts/', include('accounts.urls')),
+    path("admin/", admin.site.urls),
+    path("ai/writing/", assist_writing, name="ai_writing_assist"),
+    path("accounts/", include("apps.identity.urls")),
+    path("", include("apps.dashboard.urls")),
+    path("requisitions/", include("apps.requisitions.urls")),
+    path("sourcing/", include("apps.sourcing.urls")),
+    path("purchasing/", include("apps.purchasing.urls")),
+    path("receiving/", include("apps.receiving.urls")),
+    path("inventory/", include("apps.inventory.urls")),
+    path("invoices/", include("apps.invoicing.urls")),
+    path("tasks/", include("apps.workflow.urls")),
+    path("audit/", include("apps.audit.urls")),
 ]

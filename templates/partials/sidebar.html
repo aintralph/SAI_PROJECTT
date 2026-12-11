@@ -1,81 +1,39 @@
 <aside class="side">
   <div class="brand">
-    {% include "partials/mark.svg" %}
+    {% include "partials/sai-logo.html" %}
     <div>
-      <div class="brand-name">{{ brand_name|default:"Sample Project" }}</div>
-      <div class="brand-sub">{{ brand_sub|default:"Indirect materials" }}</div>
+      <div class="brand-name">SAI Platform</div>
+      <div class="brand-sub">Indirect materials</div>
     </div>
   </div>
 
   {% if request.user.is_authenticated %}
-    {% with current_url=request.resolver_match.url_name %}
-    <nav class="nav">
-      <div class="nav-label">Workspace</div>
-      {% if is_system_administrator or is_django_superuser %}
-      <a class="nav-item{% if current_url == 'system_admin_dashboard' %} on{% endif %}"
-         href="{% url 'system_admin_dashboard' %}"{% if current_url == 'system_admin_dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
-      <a class="nav-item{% if current_url == 'system_admin_accounts' or current_url == 'system_admin_account_create' or current_url == 'system_admin_account_edit' %} on{% endif %}"
-         href="{% url 'system_admin_accounts' %}">Accounts</a>
-      <a class="nav-item{% if current_url == 'system_admin_role_groups' %} on{% endif %}"
-         href="{% url 'system_admin_role_groups' %}">Role groups</a>
-      <a class="nav-item{% if current_url == 'system_admin_audit_log' %} on{% endif %}"
-         href="{% url 'system_admin_audit_log' %}">Audit log</a>
-      <span class="nav-item" aria-disabled="true">Access review <span class="soon">Soon</span></span>
-      {% else %}
-      <a class="nav-item{% if current_url == 'dashboard' %} on{% endif %}"
-         href="{% url 'dashboard' %}"{% if current_url == 'dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
-      {% for item in nav_modules %}
-        {% if item.url %}
-          <a class="nav-item{% if active_module == item.key %} on{% endif %}"
-             href="{{ item.url }}"{% if active_module == item.key %} aria-current="page"{% endif %}>{{ item.label }}</a>
-        {% else %}
-          <span class="nav-item" aria-disabled="true">{{ item.label }} <span class="soon">Not connected</span></span>
-        {% endif %}
-      {% endfor %}
-      {% endif %}
+    {% if navigation %}
+      <nav class="nav" aria-label="Primary navigation">
+        {% for link in navigation %}
+          <a class="nav-item{% if link.active %} on{% endif %}" href="{{ link.url }}"{% if link.active %} aria-current="page"{% endif %}>
+            {% include "partials/icon-tile.html" with icon=link.icon tone=link.tone only %}{{ link.label }}
+          </a>
+        {% endfor %}
+      </nav>
+    {% endif %}
 
-      <div class="nav-label">Controls</div>
-      {% if can_view_exceptions %}
-      <a class="nav-item{% if current_url == 'exceptions' %} on{% endif %}"
-         href="{% url 'exceptions' %}">Exception centre</a>
-      {% endif %}
-      {% if can_view_sap %}
-      <a class="nav-item{% if current_url == 'sap_queue' %} on{% endif %}"
-         href="{% url 'sap_queue' %}">SAP queue</a>
-      {% endif %}
-      {% if can_manage_decisions %}
-      <a class="nav-item{% if current_url == 'client_decisions' %} on{% endif %}"
-         href="{% url 'client_decisions' %}">Client decisions</a>
-      {% endif %}
-      {% if can_view_audit %}
-      <a class="nav-item{% if current_url == 'audit_log' %} on{% endif %}"
-         href="{% url 'audit_log' %}">Audit trail</a>
-      {% endif %}
-      <a class="nav-item{% if current_url == 'account_health' %} on{% endif %}"
-         href="{% url 'account_health' %}">Account health</a>
-      <a class="nav-item{% if current_url == 'notifications' %} on{% endif %}"
-         href="{% url 'notifications' %}">Notifications</a>
-
-      <div class="nav-label">Account</div>
-      <a class="nav-item{% if current_url == 'profile' %} on{% endif %}"
-         href="{% url 'profile' %}"{% if current_url == 'profile' %} aria-current="page"{% endif %}>Profile</a>
-      <a class="nav-item{% if current_url == 'password_change' %} on{% endif %}"
-         href="{% url 'password_change' %}"{% if current_url == 'password_change' %} aria-current="page"{% endif %}>Change password</a>
-      {% if request.user.is_authenticated %}
-        <form method="post" action="{% url 'logout' %}">
+    <details class="user-menu">
+      <summary class="side-foot" aria-label="Account menu">
+        <span class="avatar">{{ user.get_username|slice:":2"|upper }}</span>
+        <span class="who">
+          <b>{{ user.get_username }}</b>
+          <span>{{ role_label }}</span>
+        </span>
+        <span class="user-menu-caret" aria-hidden="true"></span>
+      </summary>
+      <div class="user-menu-panel">
+        <a class="nav-item" href="{% url 'identity:profile' %}">Profile</a>
+        <form method="post" action="{% url 'identity:logout' %}">
           {% csrf_token %}
           <button class="nav-item" type="submit">Sign out</button>
         </form>
-      {% endif %}
-    </nav>
-    {% endwith %}
-
-    <div class="side-foot">
-      <div class="avatar">{{ user.get_username|slice:":2"|upper }}</div>
-      <div class="who">
-        <b>{{ user.get_username }}</b>
-        <span>{{ role.label }}</span>
       </div>
-    </div>
+    </details>
   {% endif %}
 </aside>

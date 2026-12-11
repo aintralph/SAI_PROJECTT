@@ -2,6 +2,15 @@
   const themeButton = document.querySelector(".theme-btn");
   const root = document.documentElement;
 
+  try {
+    const savedTheme = window.localStorage.getItem("sia-theme");
+    if (savedTheme === "light" || savedTheme === "dark") {
+      root.dataset.theme = savedTheme;
+    }
+  } catch (error) {
+    console.error("Unable to read the saved theme preference.", error);
+  }
+
   if (themeButton) {
     const updateThemeLabel = () => {
       const action = root.dataset.theme === "dark"
@@ -11,14 +20,6 @@
       themeButton.title = action;
     };
 
-    try {
-      const savedTheme = window.localStorage.getItem("sia-theme");
-      if (savedTheme === "light" || savedTheme === "dark") {
-        root.dataset.theme = savedTheme;
-      }
-    } catch (error) {
-      console.error("Unable to read the saved theme preference.", error);
-    }
     updateThemeLabel();
 
     themeButton.addEventListener("click", () => {
@@ -47,6 +48,50 @@
       form.dataset.onceSubmitted = "true";
       onceButton.disabled = true;
     });
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const opener = event.target.closest("[data-dialog-open]");
+    if (opener) {
+      const dialog = document.getElementById(opener.dataset.dialogOpen);
+      if (dialog) {
+        if (typeof dialog.showModal === "function") dialog.showModal();
+        else dialog.setAttribute("open", "open");
+      }
+      return;
+    }
+    const closer = event.target.closest("[data-dialog-close]");
+    if (closer) {
+      const dialog = closer.closest("dialog");
+      if (dialog && dialog.open) dialog.close();
+    }
+  });
+
+  document.querySelectorAll("dialog").forEach((dialog) => {
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog && dialog.open) dialog.close();
+    });
+  });
+
+  document.querySelectorAll("dialog[data-auto-open]").forEach((dialog) => {
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "open");
+  });
+
+  document.querySelectorAll("[data-toast]").forEach((toast) => {
+    const dismiss = () => {
+      toast.classList.add("is-leaving");
+      window.setTimeout(() => toast.remove(), 220);
+    };
+    const timer = window.setTimeout(dismiss, 6000);
+    const close = toast.querySelector("[data-toast-close]");
+    if (close) {
+      close.addEventListener("click", () => {
+        window.clearTimeout(timer);
+        dismiss();
+      });
+    }
   });
 
   const errorSummary = document.querySelector(".error-summary");
@@ -395,9 +440,11 @@
     const ui = picker.querySelector(".entity-picker-ui");
     const input = picker.querySelector("[data-picker-input]");
     const list = picker.querySelector('[role="listbox"]');
-    if (!select || !ui || !input || !list || select.options.length < 2) return;
+    const feedback = picker.querySelector("[data-picker-feedback]");
+    if (!select || !ui || !input || !list || select.disabled) return;
 
-    const entries = Array.from(select.options).map((option, index) => {
+    const options = Array.from(select.options).filter((option) => option.value && !option.disabled);
+    const entries = options.map((option, index) => {
       const item = document.createElement("li");
       item.className = "search-combobox-option";
       item.id = `${select.id}-option-${index}`;
@@ -430,7 +477,7 @@
         entry.classList.remove("is-active");
         entry.setAttribute("aria-selected", "false");
       });
-      if (!visible.length) {
+      if (index === null || !visible.length) {
         activeIndex = -1;
         input.removeAttribute("aria-activedescendant");
         return;
@@ -449,29 +496,30 @@
     const close = (returnFocus = false) => {
       list.hidden = true;
       input.setAttribute("aria-expanded", "false");
-      input.removeAttribute("aria-activedescendant");
-      entries.forEach((entry) => entry.classList.remove("is-active"));
+      setActive(null);
+      if (feedback) feedback.textContent = "";
       if (returnFocus) input.focus();
     };
 
-    const filter = (query) => {
+    const showSuggestions = (query) => {
       const needle = query.trim().toLowerCase();
       entries.forEach((entry) => {
         entry.hidden = Boolean(needle) && !entry.dataset.search.includes(needle);
       });
-      activeIndex = -1;
-      input.removeAttribute("aria-activedescendant");
+      const visible = visibleEntries();
+      list.hidden = !visible.length;
+      input.setAttribute("aria-expanded", String(!list.hidden));
+      list.scrollTop = 0;
+      const selectedIndex = visible.findIndex((entry) => entry.dataset.value === select.value);
+      setActive(selectedIndex >= 0 ? selectedIndex : null);
+      if (feedback) {
+        feedback.textContent = visible.length ? "" : entries.length
+          ? "No matches. Try a different search."
+          : "No options available.";
+      }
     };
 
-    const open = () => {
-      entries.forEach((entry) => {
-        entry.hidden = false;
-      });
-      list.hidden = false;
-      input.setAttribute("aria-expanded", "true");
-      list.scrollTop = 0;
-      setActive(select.selectedIndex >= 0 ? select.selectedIndex : 0);
-    };
+    const open = () => showSuggestions(select.value ? "" : input.value);
 
     const choose = (entry) => {
       choosing = true;
@@ -479,17 +527,27 @@
       select.dispatchEvent(new Event("change", { bubbles: true }));
       const selected = select.options[select.selectedIndex];
       input.value = selected ? selected.textContent.trim() : "";
+      input.setCustomValidity("");
+      input.removeAttribute("aria-invalid");
       close(true);
       window.setTimeout(() => {
         choosing = false;
       }, 0);
     };
 
-    select.classList.add("entity-picker-native");
+    const label = select.labels[0];
+    if (label) label.htmlFor = input.id;
+    for (const attribute of ["aria-describedby", "aria-invalid"]) {
+      if (select.hasAttribute(attribute)) {
+        input.setAttribute(attribute, select.getAttribute(attribute));
+      }
+    }
+    input.required = select.required;
+    select.required = false;
     ui.hidden = false;
     picker.classList.add("is-enhanced");
     const selectedOption = select.options[select.selectedIndex];
-    input.value = selectedOption ? selectedOption.textContent.trim() : "";
+    input.value = selectedOption?.value ? selectedOption.textContent.trim() : "";
 
     input.addEventListener("focus", () => {
       if (choosing) return;
@@ -498,10 +556,14 @@
     });
     input.addEventListener("click", open);
     input.addEventListener("input", () => {
-      filter(input.value);
-      list.hidden = false;
-      input.setAttribute("aria-expanded", "true");
+      if (select.value) {
+        select.value = "";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      input.setCustomValidity(input.value ? "Choose an option from the suggestions." : "");
+      showSuggestions(input.value);
     });
+    input.addEventListener("invalid", () => input.setAttribute("aria-invalid", "true"));
     input.addEventListener("keydown", (event) => {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -514,10 +576,11 @@
           setActive(activeIndex > 0 ? activeIndex - 1 : visible.length - 1);
         }
       } else if (event.key === "Enter") {
-        const visible = visibleEntries();
-        if (!list.hidden && activeIndex >= 0 && visible[activeIndex]) {
+        if (!list.hidden) {
           event.preventDefault();
-          choose(visible[activeIndex]);
+          const visible = visibleEntries();
+          const entry = visible[activeIndex] || (visible.length === 1 ? visible[0] : null);
+          if (entry) choose(entry);
         }
       } else if (event.key === "Escape") {
         event.preventDefault();
@@ -528,13 +591,14 @@
     });
 
     entries.forEach((entry) => {
-      entry.addEventListener("pointerdown", (event) => {
-        event.preventDefault();
-        choose(entry);
-      });
+      entry.addEventListener("mousedown", (event) => event.preventDefault());
+      entry.addEventListener("click", () => choose(entry));
     });
 
     document.addEventListener("pointerdown", (event) => {
+      if (!picker.contains(event.target)) close();
+    });
+    document.addEventListener("focusin", (event) => {
       if (!picker.contains(event.target)) close();
     });
     document.addEventListener("custom-select-open", () => close());

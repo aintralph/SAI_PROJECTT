@@ -345,6 +345,7 @@
     const material = root.querySelector('[name="material"]');
     const unit = root.querySelector('[name="unit"]');
     const quantity = root.querySelector('[name="quantity"]');
+    const stockHint = root.querySelector("[data-material-stock]");
     const countUnits = new Set(
       (root.dataset.countUnits || "")
         .split(",")
@@ -392,13 +393,30 @@
         : "0.01";
     };
 
+    const syncMaterialHint = () => {
+      if (!stockHint || !material) return;
+      const selectedMaterial = material.options[material.selectedIndex];
+      if (!selectedMaterial || !selectedMaterial.value) {
+        stockHint.textContent = "Select a material to see stock on hand.";
+        return;
+      }
+      const unitLabel = selectedMaterial.dataset.unit || "";
+      const stock = selectedMaterial.dataset.stock || "0";
+      const reorder = selectedMaterial.dataset.reorder || "0";
+      stockHint.textContent = `Stock on hand: ${stock} ${unitLabel} · reorder at ${reorder} ${unitLabel}.`;
+    };
+
     radios.forEach((radio) => {
       radio.addEventListener("change", () => applyType(selectedType()));
     });
-    if (material) material.addEventListener("change", () => syncQuantityStep());
+    if (material) material.addEventListener("change", () => {
+      syncQuantityStep();
+      syncMaterialHint();
+    });
     if (unit) unit.addEventListener("input", () => syncQuantityStep());
 
     applyType(selectedType());
+    syncMaterialHint();
   };
 
   const init = () => {

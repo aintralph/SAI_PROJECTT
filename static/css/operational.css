@@ -82,19 +82,19 @@
 }
 
 .form-progress li.is-current .step-marker {
-  border-color: var(--teal);
-  background: var(--teal);
-  color: #fff;
+  border-color: var(--flat-blue);
+  background: var(--flat-blue);
+  color: var(--flat-ink);
 }
 
 .form-progress li.is-complete {
-  color: var(--teal-ink);
+  color: var(--accent);
 }
 
 .form-progress li.is-complete .step-marker {
-  border-color: var(--teal);
-  background: var(--teal-wash);
-  color: var(--teal-ink);
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
 }
 
 .form-progress li.is-complete .step-number {
@@ -103,10 +103,6 @@
 
 .form-progress li.is-complete .step-check {
   display: inline;
-}
-
-[data-theme="dark"] .form-progress li.is-current .step-marker {
-  color: #04211D;
 }
 
 .wizard-head {
@@ -127,8 +123,8 @@
   align-items: center;
   padding: 2px 7px;
   border-radius: 3px;
-  background: var(--teal-wash);
-  color: var(--teal-ink);
+  background: var(--accent-wash);
+  color: var(--accent);
   font-family: var(--mono);
   font-size: 9px;
   letter-spacing: .06em;
@@ -153,7 +149,7 @@
 }
 
 .step-title:focus-visible {
-  outline: 2px solid var(--teal);
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
   border-radius: 3px;
 }

@@ -1,0 +1,16 @@
+<div class="field{% if searchable %} entity-picker{% endif %}"{% if searchable %} data-entity-picker{% endif %}>
+  {{ field.label_tag }}
+  {{ field }}
+  {% if searchable %}
+    <div class="entity-picker-ui" hidden>
+      <input type="text" class="input" id="{{ field.auto_id }}_search" data-picker-input
+             placeholder="Search or choose a supplier" autocomplete="off" role="combobox"
+             aria-autocomplete="list" aria-expanded="false" aria-controls="{{ field.auto_id }}_suggestions">
+      <ul class="search-combobox-list" id="{{ field.auto_id }}_suggestions" role="listbox"
+          aria-label="Suppliers" hidden></ul>
+      <div class="hint" role="status" data-picker-feedback></div>
+    </div>
+  {% endif %}
+  {% if field.help_text %}<div class="hint" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}
+  {% if field.errors %}<div class="err" id="{{ field.auto_id }}_error">{{ field.errors }}</div>{% endif %}
+</div>

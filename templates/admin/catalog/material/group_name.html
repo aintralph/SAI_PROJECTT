@@ -1,0 +1,16 @@
+{% if group.group_members|length > 1 %}
+  <details class="material-group">
+    <summary>{{ group.name }} <span class="material-group-meta">{{ group.group_members|length }} records</span></summary>
+    <ul>
+      {% for material in group.group_members %}
+        <li>
+          <a href="{% url 'admin:catalog_material_change' material.pk %}">{{ material.code }}</a>
+          <span class="material-group-meta">{{ material.unit }} · {% if material.is_non_standard %}Non-standard{% else %}Standard{% endif %}{% if not material.is_active %} · Inactive{% endif %}</span>
+        </li>
+      {% endfor %}
+    </ul>
+  </details>
+{% else %}
+  <a href="{% url 'admin:catalog_material_change' group.pk %}">{{ group.name }}</a>
+  <span class="material-group-meta">{{ group.code }}</span>
+{% endif %}

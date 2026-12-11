@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} | SAI Platform{% endblock %}
+{% block crumb %}{{ heading }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ heading }}</h1>
+    {% if is_procurement_site_lead %}<p>Check the supplier recommendation and endorse the purchase order package.</p>
+    {% elif is_procurement_strategic_lead %}<p>Review endorsed packages. Orders outside confirmed authority are listed separately.</p>
+    {% endif %}
+  </div>
+</div>
+{% if review_workspace %}
+  <nav class="workspace-links" aria-label="Purchase order views">
+    <a class="btn {% if not show_history and not authority_queue %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'purchasing:list' %}"{% if not show_history and not authority_queue %} aria-current="page"{% endif %}>{{ heading }} queue</a>
+    {% if is_procurement_strategic_lead %}
+      <a class="btn {% if authority_queue %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'purchasing:list' %}?queue=authority"{% if authority_queue %} aria-current="page"{% endif %}>Awaiting authority</a>
+    {% endif %}
+    <a class="btn {% if show_history and not authority_queue %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'purchasing:list' %}?view=all"{% if show_history and not authority_queue %} aria-current="page"{% endif %}>PO history</a>
+  </nav>
+{% endif %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>{{ section }}</h2>
+    {% if show_history and not authority_queue %}
+    <form class="inline" method="get">
+      <input type="hidden" name="view" value="all">
+      <select class="input" name="status" aria-label="Purchase order status">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}"{% if value == selected_status %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>PO</th><th>Supplier</th><th>Requisition</th><th>Status</th><th>Total</th><th>Created</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for po in purchase_orders %}
+          <tr>
+            <td><span class="mono">{{ po.reference }}</span></td>
+            <td>{{ po.supplier.name }}</td>
+            <td>{{ po.requisition.reference }}</td>
+            <td><span class="badge badge-neutral">{{ po.get_status_display }}</span></td>
+            <td>{{ po.total|currency_amount:po.currency }}</td>
+            <td>{{ po.created_at|date:"Y-m-d H:i" }}</td>
+            <td><a class="btn btn-sm" href="{{ po.get_absolute_url }}">{{ po.action_label }}</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7"><div class="empty"><h3>No purchase orders in this view</h3></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

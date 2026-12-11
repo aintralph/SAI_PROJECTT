@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Audit trail | SAI Platform{% endblock %}
+{% block crumb %}Audit trail{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Audit trail</h1><p>Immutable record of business actions performed in this tenant.</p></div>
+</div>
+<section class="panel">
+  <div class="panel-head"><h2>Recent events</h2><span class="count">{{ events|length }} shown</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>When</th><th>Action</th><th>Record</th><th>Actor</th><th>Summary</th></tr></thead>
+      <tbody>
+        {% for event in events %}
+          <tr>
+            <td>{{ event.created_at|date:"Y-m-d H:i:s" }}</td>
+            <td>{{ event.action }}</td>
+            <td>{{ event.entity_type }} · {{ event.entity_id }}</td>
+            <td>{{ event.actor.get_username|default:"system" }}</td>
+            <td>{{ event.summary|default:"—" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5"><div class="empty"><h3>No audit events</h3><p>Business actions will appear here.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

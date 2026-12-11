@@ -1,0 +1,172 @@
+/* Adapt Django's admin components to the workspace palette. */
+:root,
+html[data-theme] {
+  --primary: var(--flat-blue-active);
+  --secondary: var(--flat-blue-dark);
+  --accent: var(--flat-amber);
+  --primary-fg: var(--flat-white);
+  --body-fg: var(--flat-text);
+  --body-bg: var(--flat-surface);
+  --body-quiet-color: var(--flat-muted);
+  --body-medium-color: var(--flat-text);
+  --body-loud-color: var(--flat-text);
+  --header-color: var(--flat-brand-muted);
+  --header-bg: var(--flat-brand);
+  --breadcrumbs-fg: var(--flat-white);
+  --breadcrumbs-link-fg: var(--flat-white);
+  --breadcrumbs-bg: var(--flat-blue-active);
+  --link-fg: var(--flat-link);
+  --link-hover-color: var(--flat-text);
+  --link-selected-fg: var(--flat-link);
+  --hairline-color: var(--flat-border);
+  --border-color: var(--flat-control-border);
+  --error-fg: var(--flat-danger);
+  --message-debug-bg: var(--flat-subtle);
+  --message-info-bg: var(--flat-cyan-tint);
+  --message-success-bg: var(--flat-green-tint);
+  --message-warning-bg: var(--flat-amber-tint);
+  --message-error-bg: var(--flat-orange-tint);
+  --darkened-bg: var(--flat-subtle);
+  --selected-bg: var(--flat-secondary);
+  --selected-row: var(--flat-blue-tint);
+  --button-bg: var(--flat-blue-dark);
+  --button-hover-bg: var(--flat-blue-hover);
+  --default-button-bg: var(--flat-blue-dark);
+  --default-button-hover-bg: var(--flat-blue-hover);
+  --object-tools-bg: var(--flat-blue-dark);
+  --object-tools-hover-bg: var(--flat-blue-hover);
+  --close-button-bg: #4B5563;
+  --close-button-hover-bg: var(--flat-brand);
+  --delete-button-bg: var(--flat-orange-dark);
+  --delete-button-hover-bg: #972A0A;
+  --font-family-primary: var(--flat-sans);
+}
+
+body.login {
+  background: var(--flat-bg);
+}
+
+.admin-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.admin-brand .sai-logo {
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  color: var(--flat-brand-muted);
+}
+
+.admin-brand span {
+  color: var(--header-link-color);
+}
+
+.material-group summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.material-group summary:focus-visible {
+  outline: 3px solid var(--flat-focus);
+  outline-offset: 2px;
+}
+
+.material-group ul {
+  margin: .5rem 0 0;
+  padding-inline-start: 1.25rem;
+}
+
+.material-group li {
+  margin: .25rem 0;
+}
+
+.material-group-meta {
+  color: var(--body-quiet-color);
+  font-weight: 400;
+  margin-inline-start: .4rem;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 700;
+}
+
+#changelist .actions .button,
+#toolbar form input[type="submit"],
+.calendarbox,
+.clockbox {
+  box-shadow: none;
+}
+
+.actions .button,
+#toolbar form input[type="submit"] {
+  background: var(--flat-secondary);
+  color: var(--flat-text);
+  transition: none;
+}
+
+.actions .button:hover,
+#toolbar form input[type="submit"]:hover {
+  background: var(--flat-secondary-hover);
+}
+
+.calendarbox,
+.clockbox,
+.select2-container .select2-dropdown {
+  border-color: var(--flat-control-border);
+}
+
+.select2-container--default .select2-selection--multiple,
+.select2-container--classic .select2-selection--single,
+.select2-container--classic .select2-selection__arrow {
+  background: var(--flat-surface);
+}
+
+.select2-container--admin-autocomplete.select2-container--focus .select2-selection--multiple,
+.select2-selection:focus-visible,
+.select2-search__field:focus-visible {
+  outline: 3px solid var(--flat-focus);
+  outline-offset: -2px;
+}
+
+.login #container {
+  border-radius: var(--flat-radius);
+}
+
+a:link,
+a:visited {
+  transition: none;
+}
+
+.button,
+input[type="button"],
+input[type="submit"],
+.object-tools a,
+.submit-row a.deletelink {
+  border-radius: 6px;
+  transition: background-color var(--flat-transition);
+}
+
+:focus-visible {
+  outline: 3px solid var(--flat-focus);
+  outline-offset: 2px;
+}
+
+#header :focus-visible,
+.breadcrumbs :focus-visible,
+.module caption :focus-visible {
+  outline-color: var(--flat-amber);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

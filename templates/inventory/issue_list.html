@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Stock issues | Inventory{% endblock %}
+{% block crumb %}Inventory / Stock issues{% endblock %}
+{% block topbar_actions %}
+  {% if can_request_issue %}
+    <a class="btn" href="{% url 'inventory:issue_create' %}">Request stock issue</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    {% if can_request_issue %}<h1>My stock issues</h1><p>Track requests and acknowledge or dispute stock you received.</p>
+    {% elif can_record_issue %}<h1>Stock issue requests</h1><p>Open a pending request to verify availability and issue stock.</p>
+    {% else %}<h1>Stock issue oversight</h1><p>Review open disputes and issue records.</p>{% endif %}
+  </div>
+</div>
+
+{% if can_record_issue %}
+  <nav class="workspace-links" aria-label="Stock issue views">
+    <a class="btn btn-ghost" href="{% url 'inventory:issue_list' %}?status=pending">Stock requests to fulfill</a>
+    <a class="btn btn-ghost" href="{% url 'inventory:issue_list' %}?view=missing">Missing stock referrals</a>
+    <a class="btn btn-ghost" href="{% url 'inventory:issue_list' %}">All stock issues</a>
+  </nav>
+{% endif %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>Issue requests</h2>
+    <form class="inline" method="get">
+      <select class="input" name="status" aria-label="Issue status">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+    </form>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Material</th><th>Quantity</th>{% if not can_request_issue %}<th>Requester</th>{% endif %}<th>Status</th><th>Issued</th><th></th></tr></thead>
+      <tbody>
+        {% for issue in issues %}
+          <tr>
+            <td>{{ issue.reference }}</td>
+            <td>{{ issue.material.code }} · {{ issue.material.name }}</td>
+            <td>{{ issue.quantity|clean_number }} {{ issue.unit }}</td>
+            {% if not can_request_issue %}<td>{{ issue.requester.get_username }}</td>{% endif %}
+            <td><span class="badge badge-neutral">{{ issue.get_status_display }}</span></td>
+            <td>{{ issue.issued_quantity|default:0|clean_number }} {{ issue.unit }}</td>
+            <td><a class="btn btn-ghost" href="{{ issue.get_absolute_url }}">{% if can_record_issue and issue.status == 'pending' %}Issue stock{% elif can_request_issue and issue.status == 'issued' %}Acknowledge or dispute{% else %}View issue{% endif %}</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="{% if can_request_issue %}6{% else %}7{% endif %}"><div class="empty"><h3>No stock issues in this view</h3></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

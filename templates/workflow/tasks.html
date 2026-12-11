@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}My tasks | SAI Platform{% endblock %}
+{% block crumb %}My tasks{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ heading }}</h1></div>
+</div>
+<section class="panel">
+  <div class="panel-head"><h2>Task queue</h2><span class="count">{{ tasks|length }} shown</span></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Task</th><th>Priority</th><th>Due</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for task in tasks %}
+          <tr>
+            <td>{{ task.title }}</td>
+            <td>{{ task.get_priority_display }}</td>
+            <td>{{ task.due_at|date:"Y-m-d"|default:"—" }}</td>
+            <td><a class="btn btn-sm" href="{{ task.review_url }}">{{ task.action_label }}</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4"><div class="empty"><h3>No open tasks</h3></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} | SAI Platform{% endblock %}
+{% block crumb %}{{ heading }}{% endblock %}
+{% block topbar_actions %}
+  {% if can_intake %}
+    <a class="btn" href="{% url 'invoicing:create' %}">Log invoice</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ heading }}</h1>
+    {% if can_intake %}<p>Log supplier invoices and hand them off to Finance.</p>
+    {% elif can_finance %}<p>Review invoices against approved orders and accepted receipts.</p>{% endif %}
+  </div>
+</div>
+
+{% if can_intake or can_finance %}
+  <nav class="workspace-links" aria-label="Invoice views">
+    <a class="btn {% if show_history %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'invoicing:home' %}"{% if not show_history %} aria-current="page"{% endif %}>{% if can_intake %}Awaiting handoff{% else %}Review queue{% endif %}</a>
+    {% if can_approve_payment %}<a class="btn {% if selected_status == 'matched' %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'invoicing:home' %}?status=matched"{% if selected_status == 'matched' %} aria-current="page"{% endif %}>Payment approval</a>{% endif %}
+    {% if can_record_payment %}<a class="btn {% if selected_status == 'approved_for_payment' %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'invoicing:home' %}?status=approved_for_payment"{% if selected_status == 'approved_for_payment' %} aria-current="page"{% endif %}>Record payments</a>{% endif %}
+    <a class="btn {% if show_history and not selected_status %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'invoicing:home' %}?view=all"{% if show_history and not selected_status %} aria-current="page"{% endif %}>Invoice history</a>
+  </nav>
+{% endif %}
+
+{% if demo_receipts %}
+<section class="panel">
+  <div class="panel-head"><h2>Supplier demo invoice drafts</h2></div>
+  <div class="table-scroll"><table>
+    <thead><tr><th>Receipt</th><th>Supplier</th><th>Action</th></tr></thead>
+    <tbody>
+    {% for receipt in demo_receipts %}
+      <tr><td>{{ receipt.reference }}</td><td>{{ receipt.supplier.name }}</td>
+        <td><a class="btn btn-ghost" href="{% url 'invoicing:create' %}?demo_receipt={{ receipt.public_id }}">Review demo invoice</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+<section class="panel mt">
+  <div class="panel-head">
+    <h2>{{ section }}</h2>
+    {% if show_history %}
+    <form class="inline" method="get">
+      <input type="hidden" name="view" value="all">
+      <select class="input" name="status" aria-label="Invoice status">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}"{% if value == selected_status %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Reference</th><th>Invoice no.</th><th>Supplier</th><th>PO</th><th>Amount</th><th>Status</th><th>Logged</th><th></th></tr></thead>
+      <tbody>
+        {% for invoice in invoices %}
+          <tr>
+            <td>{{ invoice.reference }}</td>
+            <td>{{ invoice.invoice_number }}</td>
+            <td>{{ invoice.supplier.name }}</td>
+            <td>{{ invoice.purchase_order.reference }}</td>
+            <td>{{ invoice.amount|peso }}</td>
+            <td><span class="badge badge-neutral">{{ invoice.get_status_display }}</span></td>
+            <td>{{ invoice.created_at|date:"Y-m-d" }}</td>
+            <td><a class="btn btn-ghost" href="{{ invoice.get_absolute_url }}">{% if can_intake and invoice.status == 'logged' %}Prepare handoff{% elif can_finance and not show_history %}Review invoice{% else %}Open invoice{% endif %}</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="8"><div class="empty"><h3>No invoices in this view</h3></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{{ requisition.reference }} | SAI Platform{% endblock %}
+{% block crumb %}Requisitions / {{ requisition.reference }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ requisition.reference }}</h1>
+    <p>Requested by {{ requisition.requester.get_full_name|default:requisition.requester.get_username }} · {{ requisition.created_at|date:"Y-m-d H:i" }}</p>
+  </div>
+  <div class="actions">
+    {% if can_manage_sourcing %}
+      {% if requisition.status == "approved" or requisition.status == "urgent" %}
+        <a class="btn" href="{% url 'sourcing:rfq_create' %}?requisition={{ requisition.public_id }}">Create RFQ</a>
+      {% endif %}
+    {% endif %}
+    {% if requisition.is_urgent %}
+      <span class="badge badge-neutral">Urgent · {{ requisition.get_urgency_source_display }}</span>
+    {% endif %}
+    <span class="badge badge-neutral">{{ requisition.get_status_display }}</span>
+  </div>
+</div>
+{% if requisition.is_urgent %}
+  <div class="alert alert-warning">This is an urgent request. Approvals were bypassed and it was routed directly to the Purchasing queue.</div>
+{% endif %}
+
+<div class="cols" data-ai-context-requisition="{{ requisition.reference }}"
+     data-ai-context-needed-by="{{ requisition.needed_by|date:'Y-m-d' }}">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Lines</h2><span class="count">{{ requisition.lines.count }} line{{ requisition.lines.count|pluralize }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>#</th><th>Type</th><th>Material / description</th><th>Specification</th><th>Quantity</th><th>Est. unit price</th><th>Line total</th></tr></thead>
+          <tbody>
+            {% for line in requisition.lines.all %}
+              <tr>
+                <td>{{ line.line_no }}</td>
+                <td><span class="badge badge-neutral">{{ line.item_type_label }}</span></td>
+                <td>
+                  {{ line.display_description }}
+                  {% if line.item_type == "non_standard" %}<span class="muted"> · no catalog code</span>{% endif %}
+                </td>
+                <td>{{ line.specification|default:"—" }}</td>
+                <td>{{ line.quantity|clean_number }} {{ line.unit }}</td>
+                <td>{{ line.estimated_unit_price|peso }}</td>
+                <td>{{ line.line_total|peso }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="7"><div class="empty"><h3>No lines</h3><p>This requisition has no line items.</p></div></td></tr>
+            {% endfor %}
+          </tbody>
+          <tfoot><tr><th colspan="6">Estimated total</th><th>{{ total_estimated|peso }}</th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel mt">
+      <div class="panel-head"><h2>Activity</h2></div>
+      <div class="panel-body">
+        <ul class="timeline">
+          {% for event in requisition.events.all %}
+            <li>
+              <b>{{ event.action|title }}</b>
+              <span class="muted"> · {{ event.created_at|date:"Y-m-d H:i" }}{% if event.actor %} · {{ event.actor.get_username }}{% endif %}</span>
+              {% if event.note %}<p class="small">{{ event.note }}</p>{% endif %}
+            </li>
+          {% empty %}
+            <li class="muted">No activity yet.</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Details</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Status</dt><dd>{{ requisition.get_status_display }}</dd>
+          <dt>Needed by</dt><dd>{{ requisition.needed_by|date:"Y-m-d"|default:"—" }}</dd>
+          <dt>Submitted</dt><dd>{{ requisition.submitted_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+          <dt>Decision</dt><dd>{{ requisition.decided_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+        {% if requisition.evidence_reference %}<p><b>Supporting evidence</b> {{ requisition.evidence_reference }}</p>{% endif %}
+        {% if requisition.justification %}
+          <p class="note">{{ requisition.justification }}</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="panel mt">
+      <div class="panel-head"><h2>Actions</h2></div>
+      <div class="panel-body stack-sm">
+        {% if can_submit or can_approve or can_cancel %}
+        <form method="post" action="{% url 'requisitions:action' requisition.public_id %}" class="stack-sm">
+          {% csrf_token %}
+          <div class="field">
+            <label for="note">Note or reason</label>
+            <textarea class="input" id="note" name="note" rows="3" placeholder="Required for return or rejection" data-ai-writing="Requisition action note"></textarea>
+              {% if can_approve %}<p class="hint">Optional for approval. A reason is required to return or reject.</p>{% endif %}
+          </div>
+          <div class="button-row">
+            {% if can_submit %}
+              <button class="btn" name="action" value="submit" type="submit">Submit for review</button>
+            {% endif %}
+            {% if can_approve %}
+              <button class="btn" name="action" value="approve" type="submit">Approve</button>
+              <button class="btn btn-ghost" name="action" value="return" type="submit">Return</button>
+              <button class="btn btn-danger" name="action" value="reject" type="submit">Reject</button>
+            {% endif %}
+            {% if can_cancel %}
+              <button class="btn btn-ghost" name="action" value="cancel" type="submit">Cancel</button>
+            {% endif %}
+          </div>
+        </form>
+        {% endif %}
+        {% if requisition.decision_note %}
+          <p class="note">Last decision note: {{ requisition.decision_note }}</p>
+        {% endif %}
+        {% if not can_submit and not can_approve and not can_cancel %}
+          <p class="muted small">No actions are available for your role at this stage.</p>
+        {% endif %}
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}

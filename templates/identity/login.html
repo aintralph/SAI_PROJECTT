@@ -1,0 +1,48 @@
+{% load static %}
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | SAI Platform</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'img/sai-mark.svg' %}">
+  <link rel="stylesheet" href="{% static 'css/flat.css' %}">
+  <link rel="stylesheet" href="{% static 'css/main.css' %}">
+  <link rel="stylesheet" href="{% static 'css/login.css' %}">
+</head>
+<body>
+<main class="auth-shell">
+  <div class="auth-photo">
+    <img src="{% static 'img/sign-in-stockroom.webp' %}" width="1122" height="1402" alt="" fetchpriority="high">
+  </div>
+  <section class="auth-form-area" aria-labelledby="auth-title">
+    <div class="auth-form-content">
+      <div class="auth-brand">
+        {% include "partials/sai-logo.html" %}
+        <span>SAI Platform</span>
+      </div>
+      <h1 id="auth-title">Sign in</h1>
+      <p class="hint">Sign in with your authorized account.</p>
+      {% if form.errors %}
+        <div class="alert bad" role="alert">The username or password is incorrect.</div>
+      {% endif %}
+      <form method="post" class="form">
+        {% csrf_token %}
+        <div class="field">
+          <label for="{{ form.username.id_for_label }}">Username</label>
+          {{ form.username }}
+        </div>
+        <div class="field">
+          <label for="{{ form.password.id_for_label }}">Password</label>
+          {{ form.password }}
+        </div>
+        <input type="hidden" name="next" value="{{ next }}">
+        <button class="btn btn-primary" type="submit">Sign in</button>
+      </form>
+      <p class="note">Need access? Contact your System Administrator.</p>
+    </div>
+  </section>
+</main>
+<script defer src="{% static 'js/app.js' %}"></script>
+</body>
+</html>

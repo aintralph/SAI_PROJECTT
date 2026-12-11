@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ delivery.reference }} | Receiving{% endblock %}
+{% block crumb %}Receiving / {{ delivery.reference }}{% endblock %}
+{% block topbar_actions %}
+  {% if can_inspect %}
+    <a class="btn" href="{% url 'receiving:inspect' delivery.public_id %}">Inspect delivery</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ delivery.reference }}</h1><p>{{ delivery.purchase_order.reference }} · {{ delivery.supplier.name }} · {{ delivery.warehouse.name }}</p></div>
+  <div class="actions"><span class="badge badge-neutral">{{ delivery.get_status_display }}</span></div>
+</div>
+
+<div class="cols" data-ai-context-delivery="{{ delivery.reference }}"
+     data-ai-context-purchase-order="{{ delivery.purchase_order.reference }}"
+     data-ai-context-supplier="{{ delivery.supplier.name }}" data-ai-context-warehouse="{{ delivery.warehouse.name }}">
+  <div class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Lines</h2><span class="count">{{ delivery.lines.count }}</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Item</th><th>Expected</th><th>Received</th><th>Accepted</th><th>Rejected</th><th>Inspection</th><th>NCR</th></tr></thead>
+          <tbody>
+            {% for line in delivery.lines.all %}
+              <tr>
+                <td>{{ line.purchase_order_line.description }}</td>
+                <td>{{ line.quantity_expected|clean_number }}</td>
+                <td>{{ line.quantity_received|clean_number }}</td>
+                <td>{{ line.quantity_accepted|clean_number }}</td>
+                <td>{{ line.quantity_rejected|clean_number }}</td>
+                <td>{{ line.inspection.get_result_display|default:"—" }}</td>
+                <td>
+                  {% for ncr in line.non_conformances.all %}
+                    <span class="badge badge-neutral">{{ ncr.get_status_display }}</span>
+                  {% empty %}—{% endfor %}
+                </td>
+              </tr>
+              {% if line.quantity_rejected > 0 and line.inspection.notes %}
+                <tr>
+                  <td colspan="7">
+                    <b>Rejection notes</b>
+                    <p>{{ line.inspection.notes|linebreaksbr }}</p>
+                  </td>
+                </tr>
+              {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>Details</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>PO</dt><dd>{% if can_open_po %}<a href="{{ delivery.purchase_order.get_absolute_url }}">{{ delivery.purchase_order.reference }}</a>{% else %}{{ delivery.purchase_order.reference }}{% endif %}</dd>
+          <dt>Status</dt><dd>{{ delivery.get_status_display }}</dd>
+          {% if delivery.evidence_reference %}<dt>Delivery document</dt><dd>{{ delivery.evidence_reference }}</dd>{% endif %}
+          <dt>Warehouse</dt><dd>{{ delivery.warehouse.name }}</dd>
+          <dt>Received</dt><dd>{{ delivery.received_at|date:"Y-m-d H:i" }}</dd>
+          <dt>Inspected</dt><dd>{{ delivery.inspected_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+        {% if delivery.notes %}<p class="note">{{ delivery.notes }}</p>{% endif %}
+      </div>
+    </section>
+
+    {% if show_end_user_review %}
+    <section class="panel">
+      <div class="panel-head"><h2>End-user acceptance</h2></div>
+      <div class="panel-body">
+        <dl class="kv">
+          <dt>Decision</dt><dd>{{ delivery.get_end_user_status_display }}</dd>
+          <dt>Recorded by</dt><dd>{{ delivery.end_user_checked_by.get_username|default:"—" }}</dd>
+          <dt>Recorded at</dt><dd>{{ delivery.end_user_checked_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+        </dl>
+        {% if delivery.end_user_notes %}<p class="note">{{ delivery.end_user_notes }}</p>{% endif %}
+        {% if can_end_user_act %}
+          <form method="post" action="{% url 'receiving:end_user_action' delivery.public_id %}" class="stack">
+            {% csrf_token %}
+            <div class="field">
+              <label for="end-user-note">Note</label>
+              <textarea class="input" id="end-user-note" name="note" rows="2" placeholder="Condition, quantity or specification issue" data-ai-writing="Delivery acceptance or dispute note"></textarea>
+            </div>
+            <div class="actions">
+              <button class="btn" type="submit" name="decision" value="accepted">Accept delivery</button>
+              <button class="btn btn-ghost" type="submit" name="decision" value="disputed">Dispute delivery</button>
+            </div>
+          </form>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Record delivery | {{ po.reference }}{% endblock %}
+{% block crumb %}Receiving / {{ po.reference }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Record delivery</h1><p>{{ po.reference }} · {{ po.supplier.name }}</p></div>
+</div>
+<form method="post" class="stack" data-ai-context-purchase-order="{{ po.reference }}"
+      data-ai-context-supplier="{{ po.supplier.name }}">
+  {% csrf_token %}
+  <section class="panel">
+    <div class="panel-head"><h2>Delivery details</h2></div>
+    <div class="panel-body">
+      <div class="alert alert-info">Record the physical delivery now. Stock is not available until the Stockroom inspects and accepts it.</div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="warehouse">Warehouse</label>
+          <select class="input" id="warehouse" name="warehouse" required>
+            {% for warehouse in warehouses %}
+              <option value="{{ warehouse.id }}">{{ warehouse.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="evidence-reference">Delivery document reference</label>
+          <input class="input" id="evidence-reference" name="evidence_reference" maxlength="255">
+        </div>
+        <div class="field role-field">
+          <label for="notes">Notes</label>
+          <textarea class="input" id="notes" name="notes" rows="2" data-ai-writing="Delivery notes"></textarea>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Lines received</h2><span class="count">{{ lines|length }}</span></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Item</th><th>Remaining</th><th>Received</th><th>Notes</th></tr></thead>
+        <tbody>
+          {% for row in lines %}
+            <tr data-ai-context-material="{{ row.line.description }}" data-ai-context-unit="{{ row.line.unit }}">
+              <td>{{ row.line.description }}<br><span class="muted">{{ row.line.unit_price|peso }}</span></td>
+              <td>{{ row.remaining|clean_number }} {{ row.line.unit }}</td>
+              <td><input class="input" type="number" step="{% if row.whole_units %}1{% else %}0.0001{% endif %}" min="0" name="received_{{ row.line.id }}" value="0"></td>
+              <td><input class="input" type="text" name="notes_{{ row.line.id }}" placeholder="Optional" data-ai-writing="Delivery line notes"></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="form-actions">
+    <button class="btn" type="submit">Record pending delivery</button>
+    <a class="btn btn-ghost" href="{{ po.get_absolute_url }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
