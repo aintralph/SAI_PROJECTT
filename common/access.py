@@ -146,7 +146,9 @@ ROLE_CAPABILITIES = {
             CAP_REQUEST_REPLENISHMENT,
         }
     ),
-    ROLE_STOCKROOM_LEAD: frozenset({CAP_VIEW_INVENTORY, CAP_RESOLVE_ISSUE, CAP_VIEW_OWN_REQUISITIONS}),
+    ROLE_STOCKROOM_LEAD: frozenset(
+        {CAP_VIEW_INVENTORY, CAP_RESOLVE_ISSUE, CAP_VIEW_OWN_REQUISITIONS}
+    ),
     ROLE_INVOICE_INTAKE: frozenset(
         {
             CAP_VIEW_INVOICING,
@@ -177,14 +179,19 @@ def primary_role(user):
     profile = getattr(user, "profile", None)
     if not profile or not profile.tenant.is_active:
         return None
-    roles = list(user.groups.filter(name__in=ALL_ROLE_CODES).values_list("name", flat=True)[:2])
+    roles = list(
+        user.groups.filter(name__in=ALL_ROLE_CODES).values_list("name", flat=True)[:2]
+    )
     return roles[0] if len(roles) == 1 else None
 
 
 def user_capabilities(user) -> frozenset[str]:
     role = primary_role(user)
     caps = ROLE_CAPABILITIES.get(role, frozenset())
-    if role == ROLE_REQUESTOR and user.profile.tenant.code in settings.SAI_DELIVERY_ACK_TENANTS:
+    if (
+        role == ROLE_REQUESTOR
+        and user.profile.tenant.code in settings.SAI_DELIVERY_ACK_TENANTS
+    ):
         return caps | {CAP_ACKNOWLEDGE_DELIVERY}
     if role in {ROLE_STOCKROOM, ROLE_STOCKROOM_LEAD}:
         # Legacy approval workflows require confirmed tenant policy.
@@ -264,9 +271,7 @@ def can_manage_requisition(user, requisition) -> bool:
 
     if requisition is None or not _is_requisition_owner(user, requisition):
         return False
-    if not has_any_capability(
-        user, CAP_MANAGE_OWN_REQUISITION, CAP_CREATE_REQUISITION
-    ):
+    if not has_any_capability(user, CAP_MANAGE_OWN_REQUISITION, CAP_CREATE_REQUISITION):
         return False
     return requisition.status in {
         requisition.Status.DRAFT,
@@ -281,9 +286,7 @@ def can_submit_requisition(user, requisition) -> bool:
 def can_cancel_requisition(user, requisition) -> bool:
     if requisition is None or not _is_requisition_owner(user, requisition):
         return False
-    if not has_any_capability(
-        user, CAP_MANAGE_OWN_REQUISITION, CAP_CREATE_REQUISITION
-    ):
+    if not has_any_capability(user, CAP_MANAGE_OWN_REQUISITION, CAP_CREATE_REQUISITION):
         return False
     return requisition.status not in {
         requisition.Status.APPROVED,
@@ -324,11 +327,14 @@ def can_view_purchase_order(user, purchase_order) -> bool:
         return False
     if can_view_purchasing(user):
         return True
-    return purchase_order.status in purchase_order.APPROVED_STATUSES and has_any_capability(
-        user,
-        CAP_VIEW_PO_REFERENCE,
-        CAP_VIEW_RECEIPT_REFERENCE,
-        CAP_VIEW_RECEIVING,
+    return (
+        purchase_order.status in purchase_order.APPROVED_STATUSES
+        and has_any_capability(
+            user,
+            CAP_VIEW_PO_REFERENCE,
+            CAP_VIEW_RECEIPT_REFERENCE,
+            CAP_VIEW_RECEIVING,
+        )
     )
 
 
@@ -341,7 +347,9 @@ def strategic_po_limits(user):
         return {}
     return {
         currency: Decimal(str(limit))
-        for currency, limit in settings.SAI_STRATEGIC_PO_LIMITS.get(user.profile.tenant.code, {}).items()
+        for currency, limit in settings.SAI_STRATEGIC_PO_LIMITS.get(
+            user.profile.tenant.code, {}
+        ).items()
     }
 
 
@@ -501,10 +509,12 @@ def can_view_issue_request(user, issue_request) -> bool:
     ):
         return True
     if CAP_RESOLVE_ISSUE in caps:
-        return issue_request.status in {issue_request.Status.DISPUTED, issue_request.Status.RESOLVED}
-    return (
-        CAP_REQUEST_ISSUE in caps
-        and issue_request.requester_id == getattr(user, "id", None)
+        return issue_request.status in {
+            issue_request.Status.DISPUTED,
+            issue_request.Status.RESOLVED,
+        }
+    return CAP_REQUEST_ISSUE in caps and issue_request.requester_id == getattr(
+        user, "id", None
     )
 
 
@@ -514,9 +524,8 @@ def can_view_replenishment(user, request) -> bool:
     caps = user_capabilities(user)
     if CAP_APPROVE_REPLENISHMENT in caps or CAP_VIEW_OPERATIONS in caps:
         return True
-    return (
-        CAP_REQUEST_REPLENISHMENT in caps
-        and request.requested_by_id == getattr(user, "id", None)
+    return CAP_REQUEST_REPLENISHMENT in caps and request.requested_by_id == getattr(
+        user, "id", None
     )
 
 
