@@ -16,9 +16,10 @@ from apps.catalog.models import Material, Supplier
 from apps.identity.models import Site, Tenant
 from apps.integrations.models import OutboxEvent
 from apps.inventory.forms import StockUrgencyForm
-from apps.inventory.models import ReplenishmentRequest, StockBalance, Warehouse
-from apps.purchasing.models import PurchaseOrder
-from apps.purchasing.services import approve_po, send_po
+from apps.inventory.models import ReplenishmentRequest, StockBalance, StockMovement, Warehouse
+from apps.inventory.services import post_movement
+from apps.purchasing.models import POApproval, PurchaseOrder
+from apps.purchasing.services import approve_po, create_po_from_award, send_po
 from apps.receiving.services import record_delivery
 from apps.requisitions.forms import RequisitionForm
 from apps.requisitions.models import Requisition, RequisitionLine
@@ -27,11 +28,13 @@ from apps.requisitions.services import (
     create_stockroom_urgency_request,
     submit_requisition,
 )
-from apps.sourcing.models import Quotation, RFQ
+from apps.sourcing.models import Award, Quotation, QuotationLine, RFQ
 from apps.sourcing.services import (
     award_quotation,
     create_rfq,
     record_quotation,
+    record_rfq_outreach,
+    update_rfq_criteria,
 )
 from apps.workflow.models import WorkflowTask
 from common.ai import AIProviderError
@@ -681,29 +684,28 @@ class SourcingFlowTests(TestCase):
         )
         return requisition
 
-    def test_urgent_end_user_requisition_bypasses_odm(self):
+    def test_urgent_end_user_requisition_enters_odm_review_with_urgent_priority(self):
         requisition = self._draft_requisition(
             urgent=True, source=Requisition.UrgencySource.END_USER
         )
         submit_requisition(requisition, self.requester, "Urgent line stop")
         requisition.refresh_from_db()
-        self.assertEqual(requisition.status, Requisition.Status.URGENT)
-        self.assertTrue(requisition.approval_bypassed)
-        self.assertFalse(
-            WorkflowTask.objects.filter(
-                entity_type="requisition",
-                entity_id=str(requisition.id),
-                role_name="procurement-odm",
-            ).exists()
+        self.assertEqual(requisition.status, Requisition.Status.SUBMITTED)
+        self.assertTrue(requisition.is_urgent)
+        self.assertFalse(requisition.approval_bypassed)
+        submitted = requisition.events.get(action="submitted")
+        self.assertEqual(submitted.actor, self.requester)
+        self.assertEqual(submitted.from_status, Requisition.Status.DRAFT)
+        self.assertEqual(submitted.to_status, Requisition.Status.SUBMITTED)
+        task = WorkflowTask.objects.get(
+            tenant=self.tenant, entity_type="requisition", entity_id=str(requisition.pk)
         )
-        self.assertTrue(
-            WorkflowTask.objects.filter(
-                entity_type="requisition",
-                entity_id=str(requisition.id),
-                role_name="procurement-specialist",
-                task_type="urgent_requisition",
-            ).exists()
-        )
+        self.assertEqual(task.role_name, "procurement-odm")
+        self.assertEqual(task.task_type, "requisition_review")
+        self.assertEqual(task.priority, WorkflowTask.Priority.URGENT)
+        self.assertTrue(AuditEvent.objects.filter(
+            tenant=self.tenant, action="requisition.submitted", entity_id=requisition.reference,
+        ).exists())
 
     def test_normal_requisition_still_routes_to_odm(self):
         requisition = self._draft_requisition()
@@ -745,7 +747,12 @@ class SourcingFlowTests(TestCase):
             for item in list(response.context["approved_requisitions"])
             if item.is_urgent
         ]
-        self.assertEqual([item.id for item in urgent], [end_user.id])
+        self.assertEqual(urgent, [])
+
+        approve_requisition(end_user, self.odm)
+        response = self.client.get(reverse("sourcing:home"))
+        self.assertIn(end_user, response.context["approved_requisitions"])
+        self.assertNotIn(stockroom, response.context["approved_requisitions"])
 
     def test_urgency_forms_only_offer_yes_and_no(self):
         expected = [("no", "No"), ("yes", "Yes")]
@@ -843,25 +850,226 @@ class SourcingFlowTests(TestCase):
             403,
         )
 
-    def test_urgent_requisition_can_be_sourced_and_shows_create_rfq(self):
+    def _seed_gate_test_stock(self):
+        warehouse = Warehouse.objects.create(
+            tenant=self.tenant, site=self.site, code="gate-stock", name="Synthetic gate test warehouse",
+        )
+        post_movement(
+            actor=self.stockroom, warehouse=warehouse, material=self.material,
+            movement_type=StockMovement.Type.RECEIPT, quantity=Decimal("7"),
+            reference="SYNTHETIC-GATE-RECEIPT",
+        )
+
+    def _stock_state(self):
+        return (
+            list(StockBalance.objects.order_by("pk").values()),
+            list(StockMovement.objects.order_by("pk").values()),
+        )
+
+    def test_urgent_requisition_can_be_sourced_only_after_odm_approval(self):
         urgent = self._draft_requisition(
             urgent=True, source=Requisition.UrgencySource.END_USER
         )
         submit_requisition(urgent, self.requester, "Urgent line stop")
-        urgent.refresh_from_db()
+        rfq_url = reverse("sourcing:rfq_create")
+        rfq_link = f"{rfq_url}?requisition={urgent.public_id}"
+        self.client.force_login(self.procurement)
+        detail = self.client.get(urgent.get_absolute_url())
+        self.assertNotContains(detail, rfq_link)
+        self.assertContains(detail, "Urgency changes priority only. ODM approval is required before sourcing.")
+        self.assertNotContains(detail, "Approvals were bypassed")
 
-        self.client.login(username="procurement", password="test-pass")
-        detail_resp = self.client.get(urgent.get_absolute_url())
-        self.assertEqual(detail_resp.status_code, 200)
-        self.assertContains(
-            detail_resp,
-            f'{reverse("sourcing:rfq_create")}?requisition={urgent.public_id}',
+        data = {"requisition": str(urgent.pk)}
+        self.assertEqual(self.client.post(rfq_url, data).status_code, 200)
+        self.assertRedirects(self.client.post(rfq_link, data), reverse("sourcing:home"))
+        self.assertEqual(self.client.post(
+            reverse("sourcing:api_rfq_notes_draft"),
+            {"requisition": str(urgent.public_id)},
+            content_type="application/json",
+        ).status_code, 404)
+        with self.assertRaisesMessage(ValidationError, "ODM approval is required"):
+            create_rfq(actor=self.procurement, requisition=urgent)
+        self.assertFalse(RFQ.objects.filter(requisition=urgent).exists())
+
+        self._seed_gate_test_stock()
+        before_stock = self._stock_state()
+        review = WorkflowTask.objects.get(
+            tenant=self.tenant, entity_type="requisition", entity_id=str(urgent.pk),
+            task_type="requisition_review",
+        )
+        self.assertEqual(review.status, WorkflowTask.Status.OPEN)
+        other = self._draft_requisition()
+        submit_requisition(other, self.requester)
+        other_review = WorkflowTask.objects.get(
+            tenant=self.tenant, entity_type="requisition", entity_id=str(other.pk),
+            task_type="requisition_review",
         )
 
-        rfq = create_rfq(actor=self.procurement, requisition=urgent)
+        self.client.force_login(self.odm)
+        action_url = reverse("requisitions:action", args=[urgent.public_id])
+        self.assertRedirects(
+            self.client.post(action_url, {"action": "approve", "note": "Approved"}),
+            urgent.get_absolute_url(),
+        )
+        urgent.refresh_from_db()
+        self.assertTrue(urgent.is_urgent)
+        self.assertFalse(urgent.approval_bypassed)
+        self.assertEqual(urgent.status, Requisition.Status.APPROVED)
+        self.assertEqual(urgent.events.get(action="approved").actor, self.odm)
+        review.refresh_from_db()
+        self.assertEqual(review.status, WorkflowTask.Status.DONE)
+        self.assertEqual(review.owner, self.odm)
+        self.assertIsNotNone(review.completed_at)
+        other_review.refresh_from_db()
+        self.assertEqual(other_review.status, WorkflowTask.Status.OPEN)
+        self.assertIsNone(other_review.completed_at)
+        approval = AuditEvent.objects.get(
+            tenant=self.tenant, entity_type="requisition", entity_id=urgent.reference,
+            action="requisition.approved",
+        )
+        self.assertEqual(approval.actor, self.odm)
+        self.assertEqual(approval.after["status"], Requisition.Status.APPROVED)
+        self.assertEqual(self._stock_state(), before_stock)
+
+        self.client.force_login(self.procurement)
+        self.assertContains(self.client.get(urgent.get_absolute_url()), rfq_link)
+        response = self.client.post(rfq_link, data)
+        rfq = RFQ.objects.get(requisition=urgent)
+        self.assertRedirects(response, rfq.get_absolute_url())
         urgent.refresh_from_db()
         self.assertEqual(urgent.status, Requisition.Status.SOURCING)
-        self.assertEqual(rfq.requisition_id, urgent.id)
+
+    def test_urgent_pr_submission_and_odm_decision_keep_tenant_and_role_boundaries(self):
+        urgent = self._draft_requisition(urgent=True, source=Requisition.UrgencySource.END_USER)
+        other_requestor = self.make_user("other-requestor", "requestor", "Other Requestor")
+        with self.assertRaisesMessage(ValidationError, "Only the requester"):
+            submit_requisition(urgent, other_requestor)
+        self.assertEqual(urgent.status, Requisition.Status.DRAFT)
+
+        stale_draft = Requisition.objects.get(pk=urgent.pk)
+        submit_requisition(urgent, self.requester)
+        with self.assertRaisesMessage(ValidationError, "Only the requester"):
+            submit_requisition(stale_draft, self.requester)
+        for actor in (self.requester, self.stockroom_lead, self.site_lead, self.procurement):
+            with self.subTest(role=actor.username):
+                with self.assertRaisesMessage(ValidationError, "ODM approval role"):
+                    approve_requisition(urgent, actor)
+
+        foreign_odm = self.make_user("foreign-odm", "procurement-odm", "Foreign ODM")
+        foreign_odm.profile.tenant = Tenant.objects.create(code="foreign", name="Foreign Tenant")
+        foreign_odm.profile.site = None
+        foreign_odm.profile.save(update_fields=["tenant", "site"])
+        with self.assertRaisesMessage(ValidationError, "outside your workspace"):
+            approve_requisition(urgent, foreign_odm)
+        self.client.force_login(foreign_odm)
+        action_url = reverse("requisitions:action", args=[urgent.public_id])
+        self.assertEqual(self.client.post(action_url, {"action": "approve"}).status_code, 404)
+        urgent.refresh_from_db()
+        self.assertEqual(urgent.status, Requisition.Status.SUBMITTED)
+        self.assertFalse(urgent.events.filter(action="approved").exists())
+
+    def test_unapproved_urgent_rfq_posts_preserve_sourcing_and_stock_state(self):
+        self._seed_gate_test_stock()
+        # An existing RFQ must still be gated if the urgent PR has no recorded approval.
+        urgent = self._draft_requisition(urgent=True, source=Requisition.UrgencySource.END_USER)
+        urgent.status = Requisition.Status.SOURCING
+        urgent.save(update_fields=["status"])
+        line = urgent.lines.get()
+        rfq = RFQ.objects.create(
+            tenant=self.tenant, requisition=urgent, buyer=self.procurement,
+            status=RFQ.Status.QUOTES_RECEIVED, comparison_criteria="Existing criteria",
+            outreach_reference="EXISTING-OUTREACH", created_by=self.procurement,
+        )
+        quote = Quotation.objects.create(
+            tenant=self.tenant, rfq=rfq, supplier=self.supplier, reference="EXISTING-QUOTE",
+            total_amount=line.quantity * Decimal("8"), created_by=self.procurement,
+        )
+        QuotationLine.objects.create(
+            quotation=quote, requisition_line=line, quantity=line.quantity, unit_price=Decimal("8"),
+        )
+
+        foreign_buyer = self.make_user("foreign-buyer", "procurement-specialist", "Foreign Buyer")
+        foreign_tenant = Tenant.objects.create(code="other-gate-tenant", name="Other synthetic tenant")
+        foreign_buyer.profile.tenant = foreign_tenant
+        foreign_buyer.profile.site = Site.objects.create(
+            tenant=foreign_tenant, code="foreign", name="Foreign synthetic site",
+        )
+        foreign_buyer.profile.save(update_fields=["tenant", "site"])
+
+        posts = (
+            ("rfq_edit_criteria", {"comparison_criteria": "Replacement criteria"}, False),
+            ("record_outreach", {"reference": "REPLACEMENT-OUTREACH"}, True),
+            ("quotation_create", {
+                "supplier": str(self.supplier.pk), "reference": "NEW-QUOTE", "currency": "PHP",
+                f"unit_price_{line.pk}": "9",
+            }, False),
+            ("award", {"quotation_id": str(quote.pk), "rationale": "Synthetic award"}, True),
+        )
+        models = (RFQ, Quotation, QuotationLine, Award, PurchaseOrder, POApproval)
+        before_sourcing = {model: list(model.objects.order_by("pk").values()) for model in models}
+        before_stock = self._stock_state()
+        for buyer in (self.procurement, foreign_buyer):
+            self.client.force_login(buyer)
+            for endpoint, data, redirects in posts:
+                with self.subTest(buyer=buyer.username, endpoint=endpoint):
+                    response = self.client.post(reverse(f"sourcing:{endpoint}", args=[rfq.public_id]), data, follow=True)
+                    if buyer == foreign_buyer:
+                        self.assertEqual(response.status_code, 404)
+                    elif redirects:
+                        self.assertRedirects(response, rfq.get_absolute_url())
+                        self.assertContains(response, "ODM approval is required before sourcing")
+                    else:
+                        self.assertEqual(response.status_code, 200)
+                        self.assertIn(
+                            "ODM approval is required before sourcing this requisition.",
+                            response.context["form"].non_field_errors(),
+                        )
+                    for model, expected in before_sourcing.items():
+                        self.assertEqual(list(model.objects.order_by("pk").values()), expected, model.__name__)
+                    self.assertEqual(self._stock_state(), before_stock)
+
+    def test_legacy_unapproved_urgent_pr_cannot_continue_sourcing(self):
+        urgent = self._draft_requisition(urgent=True, source=Requisition.UrgencySource.END_USER)
+        urgent.status = Requisition.Status.APPROVED
+        urgent.save(update_fields=["status"])
+        # A state alone is insufficient without a recorded approval for an urgent PR.
+        with self.assertRaisesMessage(ValidationError, "ODM approval is required"):
+            create_rfq(actor=self.procurement, requisition=urgent)
+        urgent.status = Requisition.Status.SOURCING
+        urgent.approval_bypassed = True
+        urgent.save(update_fields=["status", "approval_bypassed"])
+        rfq = RFQ.objects.create(
+            tenant=self.tenant, requisition=urgent, status=RFQ.Status.ISSUED, created_by=self.procurement,
+        )
+        self.client.force_login(self.procurement)
+        self.assertEqual(self.client.get(
+            reverse("sourcing:supplier_brief", args=[rfq.public_id])
+        ).status_code, 403)
+        quote = Quotation.objects.create(
+            tenant=self.tenant, rfq=rfq, supplier=self.supplier, reference="LEGACY-QUOTE",
+            created_by=self.procurement,
+        )
+        actions = (
+            lambda: update_rfq_criteria(actor=self.procurement, rfq=rfq, comparison_criteria="Criteria"),
+            lambda: record_rfq_outreach(actor=self.procurement, rfq=rfq, reference="Synthetic outreach"),
+            lambda: record_quotation(
+                actor=self.procurement, rfq=rfq, supplier=self.supplier, reference="BLOCKED-QUOTE",
+            ),
+            lambda: award_quotation(
+                actor=self.procurement, rfq=rfq, quotation=quote, rationale="Synthetic award",
+            ),
+        )
+        for action in actions:
+            with self.assertRaisesMessage(ValidationError, "ODM approval is required"):
+                action()
+        rfq.refresh_from_db()
+        self.assertEqual(rfq.status, RFQ.Status.ISSUED)
+        self.assertFalse(Award.objects.filter(rfq=rfq).exists())
+
+        award = Award.objects.create(tenant=self.tenant, rfq=rfq, quotation=quote, awarded_by=self.procurement)
+        with self.assertRaisesMessage(ValidationError, "ODM approval is required"):
+            create_po_from_award(actor=self.procurement, award=award)
+        self.assertFalse(PurchaseOrder.objects.filter(requisition=urgent).exists())
 
     @override_settings(SAI_STRATEGIC_PO_LIMITS={"test": {"PHP": "100000"}})
     def test_procurement_workspace_sidebar_and_unified_sections(self):

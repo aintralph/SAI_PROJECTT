@@ -148,6 +148,69 @@ class RequisitionAccessTests(TestCase):
         self.assertContains(response, self.requisition.reference)
         self.assertContains(response, self.stockroom_requisition.reference)
 
+    def _urgent_create_data(self):
+        return {
+            "urgency": "yes",
+            "needed_by": "2099-01-01",
+            "justification": "Synthetic urgent requirement",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-0-item_type": "standard",
+            "lines-0-material": str(self.material.pk),
+            "lines-0-quantity": "1",
+            "lines-0-unit": "pc",
+            "lines-0-estimated_unit_price": "0",
+        }
+
+    def test_saving_an_urgent_draft_requires_a_separate_explicit_submission(self):
+        self.client.force_login(self.requestor)
+        create_url = reverse("requisitions:create")
+        self.assertContains(self.client.get(create_url), "Urgency changes priority only.")
+        response = self.client.post(create_url, {**self._urgent_create_data(), "save_action": "draft"})
+        urgent = Requisition.objects.get(justification="Synthetic urgent requirement")
+        self.assertRedirects(response, urgent.get_absolute_url())
+        self.assertEqual(urgent.status, Requisition.Status.DRAFT)
+        self.assertTrue(urgent.is_urgent)
+        self.assertIsNone(urgent.submitted_at)
+        self.assertFalse(urgent.events.filter(action="submitted").exists())
+        tasks = WorkflowTask.objects.filter(
+            tenant=self.tenant, entity_type="requisition", entity_id=str(urgent.pk),
+        )
+        self.assertFalse(tasks.exists())
+
+        response = self.client.post(
+            reverse("requisitions:action", args=[urgent.public_id]), {"action": "submit"}, follow=True,
+        )
+        self.assertContains(response, "ODM approval is required before sourcing.")
+        urgent.refresh_from_db()
+        self.assertEqual(urgent.status, Requisition.Status.SUBMITTED)
+        self.assertEqual(tasks.get().priority, WorkflowTask.Priority.URGENT)
+
+    def test_urgent_create_form_save_and_submit_enters_odm_review(self):
+        self.client.force_login(self.requestor)
+        response = self.client.post(
+            reverse("requisitions:create"),
+            {**self._urgent_create_data(), "save_action": "submit"},
+            follow=True,
+        )
+        urgent = Requisition.objects.get(justification="Synthetic urgent requirement")
+
+        self.assertRedirects(response, urgent.get_absolute_url())
+        self.assertContains(response, "submitted to ODM for urgent review")
+        self.assertEqual(urgent.requester, self.requestor)
+        self.assertEqual(urgent.status, Requisition.Status.SUBMITTED)
+        self.assertTrue(urgent.is_urgent)
+        self.assertFalse(urgent.approval_bypassed)
+        self.assertIsNotNone(urgent.submitted_at)
+        self.assertEqual(urgent.events.get(action="submitted").actor, self.requestor)
+        task = WorkflowTask.objects.get(
+            tenant=self.tenant, entity_type="requisition", entity_id=str(urgent.pk),
+        )
+        self.assertEqual(task.task_type, "requisition_review")
+        self.assertEqual(task.role_name, "procurement-odm")
+        self.assertEqual(task.priority, WorkflowTask.Priority.URGENT)
+        self.assertEqual(task.status, WorkflowTask.Status.OPEN)
+
     def test_requisition_create_restricted_to_requestor(self):
         create_url = reverse("requisitions:create")
         spec_url = reverse("requisitions:api_spec_draft")

@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.audit.services import record_event
+from apps.requisitions.services import lock_requisition_for_sourcing
 from apps.workflow.services import create_task
 from common.access import can_manage_sourcing
 
@@ -22,18 +23,21 @@ def require_procurement(actor):
         raise ValidationError("Procurement Specialist sourcing access is required.")
 
 
+def _lock_rfq_for_sourcing(rfq, actor):
+    tenant_id = actor.profile.tenant_id
+    try:
+        rfq.refresh_from_db(from_queryset=RFQ.objects.select_for_update().filter(tenant_id=tenant_id))
+    except RFQ.DoesNotExist as exc:
+        raise ValidationError("This RFQ is outside your workspace.") from exc
+    lock_requisition_for_sourcing(rfq.requisition_id, tenant_id)
+
+
 @transaction.atomic
 def create_rfq(*, actor, requisition, due_at=None, notes="", comparison_criteria=""):
     require_procurement(actor)
-    requisition = requisition.__class__.objects.select_for_update().get(pk=requisition.pk)
     if requisition.tenant_id != actor.profile.tenant_id:
         raise ValidationError("This requisition is outside your workspace.")
-    if requisition.status not in {
-        requisition.Status.APPROVED,
-        requisition.Status.URGENT,
-        requisition.Status.SOURCING,
-    }:
-        raise ValidationError("Only an approved or urgent requisition can be sourced.")
+    requisition = lock_requisition_for_sourcing(requisition.pk, actor.profile.tenant_id)
     if RFQ.objects.filter(
         requisition=requisition,
         status__in=[
@@ -86,9 +90,7 @@ def create_rfq(*, actor, requisition, due_at=None, notes="", comparison_criteria
 @transaction.atomic
 def update_rfq_criteria(*, actor, rfq, comparison_criteria):
     require_procurement(actor)
-    rfq = RFQ.objects.select_for_update().get(pk=rfq.pk)
-    if rfq.tenant_id != actor.profile.tenant_id:
-        raise ValidationError("This RFQ is outside your workspace.")
+    _lock_rfq_for_sourcing(rfq, actor)
     if not rfq.is_open:
         raise ValidationError("Only an open RFQ's comparison criteria can be updated.")
     previous = rfq.comparison_criteria
@@ -111,9 +113,7 @@ def update_rfq_criteria(*, actor, rfq, comparison_criteria):
 @transaction.atomic
 def record_rfq_outreach(*, actor, rfq, reference):
     require_procurement(actor)
-    rfq = RFQ.objects.select_for_update().get(pk=rfq.pk)
-    if rfq.tenant_id != actor.profile.tenant_id:
-        raise ValidationError("This RFQ is outside your workspace.")
+    _lock_rfq_for_sourcing(rfq, actor)
     if not rfq.is_open:
         raise ValidationError("Only an open RFQ can be marked as sent.")
     reference = reference.strip()
@@ -142,6 +142,7 @@ def record_quotation(
     line_data=None,
 ):
     require_procurement(actor)
+    _lock_rfq_for_sourcing(rfq, actor)
     if not rfq.is_open:
         raise ValidationError("This RFQ is not accepting quotations.")
     if supplier.tenant_id != rfq.tenant_id:
@@ -221,7 +222,7 @@ def award_quotation(*, actor, rfq, quotation, rationale=""):
     require_procurement(actor)
     if not rationale.strip():
         raise ValidationError("Enter the rationale for selecting this supplier.")
-    rfq = RFQ.objects.select_for_update().get(pk=rfq.pk)
+    _lock_rfq_for_sourcing(rfq, actor)
     if quotation.rfq_id != rfq.id:
         raise ValidationError("The quotation does not belong to this RFQ.")
     if rfq.status not in {RFQ.Status.QUOTES_RECEIVED, RFQ.Status.ISSUED}:

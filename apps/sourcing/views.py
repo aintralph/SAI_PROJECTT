@@ -17,6 +17,7 @@ from apps.integrations.models import OutboxEvent
 from apps.integrations.supplier_demo import REVISED_QUOTE, demo_enabled, demo_events
 from apps.purchasing.models import PurchaseOrder
 from apps.requisitions.models import Requisition
+from apps.requisitions.services import odm_approved_requisitions
 from common.access import can_manage_sourcing, can_view_sourcing
 from common.ai import AIProviderError
 
@@ -350,7 +351,9 @@ def rfq_detail(request, public_id):
         }
         for line in requisition_lines
     ]
-    can_manage = can_manage_sourcing(request.user)
+    can_manage = can_manage_sourcing(request.user) and odm_approved_requisitions().filter(
+        pk=rfq.requisition_id, tenant_id=rfq.tenant_id,
+    ).exists()
     return render(
         request,
         "sourcing/rfq_detail.html",
@@ -398,6 +401,8 @@ def rfq_edit_criteria(request, public_id):
 def supplier_brief(request, public_id):
     _require_sourcing_manage(request.user)
     rfq = get_object_or_404(RFQ, public_id=public_id, tenant=_tenant(request))
+    if not odm_approved_requisitions().filter(pk=rfq.requisition_id, tenant_id=rfq.tenant_id).exists():
+        raise PermissionDenied("ODM approval is required before sourcing this requisition.")
     lines = [f"Request for quotation {rfq.reference}"]
     if rfq.due_at:
         lines.append(f"Quotation due: {rfq.due_at:%Y-%m-%d}")

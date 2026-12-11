@@ -14,8 +14,7 @@ class RequisitionForm(forms.ModelForm):
         label="Urgent requirement?",
         widget=forms.RadioSelect,
         help_text=(
-            "Urgent requests bypass approvals and go directly "
-            "to Purchasing. Choose Yes only for a genuine urgency."
+            "Urgency changes priority only. Submit the requisition for ODM approval before sourcing."
         ),
     )
 

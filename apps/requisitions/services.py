@@ -5,9 +5,11 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.audit.services import record_event
+from apps.workflow.models import WorkflowTask
 from apps.workflow.services import complete_entity_tasks, create_task
 from common.access import (
     can_approve_requisition,
@@ -44,52 +46,40 @@ def _due_at_for(requisition):
     return timezone.make_aware(datetime.combine(needed_by, time.max))
 
 
-def _route_urgent(requisition, actor, note=""):
-    """Send an already-authorized urgent requisition straight to Purchasing."""
+def _refresh_locked_requisition(requisition, actor):
+    tenant_id = getattr(getattr(actor, "profile", None), "tenant_id", None)
+    if tenant_id is None or requisition.tenant_id != tenant_id:
+        raise ValidationError("This requisition is outside your workspace.")
+    try:
+        requisition.refresh_from_db(
+            from_queryset=Requisition.objects.select_for_update().filter(tenant_id=tenant_id)
+        )
+    except Requisition.DoesNotExist as exc:
+        raise ValidationError("This requisition is outside your workspace.") from exc
 
-    requisition._old_status = getattr(
-        requisition, "_old_status", Requisition.Status.DRAFT
+
+def odm_approved_requisitions():
+    recorded_approval = RequisitionEvent.objects.filter(
+        requisition_id=OuterRef("pk"),
+        action="approved",
+        to_status=Requisition.Status.APPROVED,
     )
-    requisition.status = Requisition.Status.URGENT
-    requisition.approval_bypassed = True
-    requisition.submitted_at = timezone.now()
-    requisition.save(
-        update_fields=[
-            "status",
-            "approval_bypassed",
-            "submitted_at",
-            "updated_at",
-        ]
-    )
-    record_transition(requisition, actor, "urgent_submitted", note)
-    create_task(
-        tenant=requisition.tenant,
-        entity_type="requisition",
-        entity_id=requisition.id,
-        task_type="urgent_requisition",
-        title=f"Urgent: source {requisition.reference}",
-        role_name="procurement-specialist",
-        priority="urgent",
-        due_at=_due_at_for(requisition) or timezone.now(),
-        payload={
-            "reference": requisition.reference,
-            "public_id": str(requisition.public_id),
-            "urgency_source": requisition.urgency_source,
-        },
-    )
-    record_event(
-        actor=actor,
-        tenant=requisition.tenant,
-        action="requisition.urgent_submitted",
-        entity_type="requisition",
-        entity_id=requisition.reference,
-        summary=f"Urgent requisition routed to Purchasing: {requisition.reference}",
-        after={
-            "status": requisition.status,
-            "urgency_source": requisition.urgency_source,
-            "approval_bypassed": True,
-        },
-    )
+    return Requisition.objects.filter(
+        status__in=[
+            Requisition.Status.APPROVED, Requisition.Status.SOURCING, Requisition.Status.CONVERTED,
+        ],
+        approval_bypassed=False,
+    ).filter(Q(is_urgent=False) | Exists(recorded_approval))
+
+
+def lock_requisition_for_sourcing(requisition_id, tenant_id):
+    requisition = odm_approved_requisitions().select_for_update().filter(
+        pk=requisition_id,
+        tenant_id=tenant_id,
+        status__in=[Requisition.Status.APPROVED, Requisition.Status.SOURCING],
+    ).first()
+    if requisition is None:
+        raise ValidationError("ODM approval is required before sourcing this requisition.")
     return requisition
 
 
@@ -171,13 +161,12 @@ def create_stockroom_urgency_request(
 
 @transaction.atomic
 def submit_requisition(requisition, actor, note=""):
+    _refresh_locked_requisition(requisition, actor)
     if not can_submit_requisition(actor, requisition):
         raise ValidationError(
             "Only the requester or assigned PR owner can submit this requisition."
         )
     requisition._old_status = requisition.status
-    if requisition.is_urgent:
-        return _route_urgent(requisition, actor, note)
     requisition.status = Requisition.Status.SUBMITTED
     requisition.submitted_at = timezone.now()
     requisition.save(update_fields=["status", "submitted_at", "updated_at"])
@@ -189,6 +178,7 @@ def submit_requisition(requisition, actor, note=""):
         task_type="requisition_review",
         title=f"Review {requisition.reference}",
         role_name="procurement-odm",
+        priority=WorkflowTask.Priority.URGENT if requisition.is_urgent else WorkflowTask.Priority.NORMAL,
         due_at=_due_at_for(requisition),
         payload={
             "reference": requisition.reference,
@@ -202,7 +192,7 @@ def submit_requisition(requisition, actor, note=""):
         entity_type="requisition",
         entity_id=requisition.reference,
         summary=f"Submitted {requisition.reference}",
-        after={"status": requisition.status},
+        after={"status": requisition.status, "is_urgent": requisition.is_urgent},
     )
     return requisition
 
@@ -211,6 +201,7 @@ def submit_requisition(requisition, actor, note=""):
 def approve_requisition(requisition, actor, note=""):
     if not can_approve_requisition(actor):
         raise ValidationError("ODM approval role is required.")
+    _refresh_locked_requisition(requisition, actor)
     if requisition.status not in {
         Requisition.Status.SUBMITTED,
         Requisition.Status.IN_REVIEW,
@@ -218,10 +209,11 @@ def approve_requisition(requisition, actor, note=""):
         raise ValidationError("This requisition is not awaiting approval.")
     requisition._old_status = requisition.status
     requisition.status = Requisition.Status.APPROVED
+    requisition.approval_bypassed = False
     requisition.decided_at = timezone.now()
     requisition.decision_note = note
     requisition.save(
-        update_fields=["status", "decided_at", "decision_note", "updated_at"]
+        update_fields=["status", "approval_bypassed", "decided_at", "decision_note", "updated_at"]
     )
     record_transition(requisition, actor, "approved", note)
     complete_entity_tasks(
@@ -248,6 +240,7 @@ def return_requisition(requisition, actor, note):
         raise ValidationError("ODM review role is required.")
     if not note:
         raise ValidationError("A reason is required when returning a requisition.")
+    _refresh_locked_requisition(requisition, actor)
     if requisition.status not in {
         Requisition.Status.SUBMITTED,
         Requisition.Status.IN_REVIEW,
@@ -299,6 +292,7 @@ def reject_requisition(requisition, actor, note):
         raise ValidationError("ODM review role is required.")
     if not note:
         raise ValidationError("A reason is required when rejecting a requisition.")
+    _refresh_locked_requisition(requisition, actor)
     if requisition.status not in {
         Requisition.Status.SUBMITTED,
         Requisition.Status.IN_REVIEW,
@@ -332,6 +326,7 @@ def reject_requisition(requisition, actor, note):
 
 @transaction.atomic
 def cancel_requisition(requisition, actor, note=""):
+    _refresh_locked_requisition(requisition, actor)
     if not can_cancel_requisition(actor, requisition):
         raise ValidationError(
             "Only the requester can cancel this requisition."

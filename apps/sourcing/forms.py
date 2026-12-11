@@ -2,15 +2,13 @@ from django import forms
 
 from apps.catalog.models import Supplier
 from apps.requisitions.models import Requisition
+from apps.requisitions.services import odm_approved_requisitions
 
 from .models import RFQ
 
 
 def eligible_rfq_requisitions(tenant):
-    return Requisition.objects.filter(
-        tenant=tenant,
-        status__in=[Requisition.Status.APPROVED, Requisition.Status.URGENT],
-    )
+    return odm_approved_requisitions().filter(tenant=tenant, status=Requisition.Status.APPROVED)
 
 
 class RFQCriteriaForm(forms.ModelForm):
@@ -47,7 +45,7 @@ class RFQForm(RFQCriteriaForm):
                 "-is_urgent", "-urgency_source", "-created_at"
             )
         self.fields["requisition"].label = "Requisition"
-        self.fields["requisition"].empty_label = "— choose an approved or urgent requisition —"
+        self.fields["requisition"].empty_label = "— choose an ODM-approved requisition —"
         self.fields["due_at"].label = "Quotation due date (optional)"
         self.fields["due_at"].help_text = "Deadline for suppliers to submit quotes."
         self.fields["notes"].label = "Notes / supplier instructions"

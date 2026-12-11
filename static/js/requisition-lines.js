@@ -119,7 +119,7 @@
     if (justification) justification.disabled = !urgent;
     if (summaryUrgency) {
       summaryUrgency.textContent = urgent
-        ? "Urgent — routed directly to Purchasing"
+        ? "Urgent priority · ODM approval required"
         : "Normal request";
       summaryUrgency.classList.toggle("tone-danger", urgent);
     }
@@ -462,7 +462,7 @@
       action === "submit" &&
       isUrgent() &&
       !window.confirm(
-        "This urgent request will bypass approvals and go directly to Purchasing. Continue?",
+        "Submit this requisition to ODM for urgent review? ODM approval is required before sourcing.",
       )
     ) {
       event.preventDefault();
